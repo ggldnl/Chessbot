@@ -1,0 +1,10 @@
+__pycache__/
+
+# Exclude VSCode settings
+.vscode
+
+# Exclude environment
+.venv/
+
+# Exclude data folders (camera calibration parameters, manipulation policy checkpoints)
+*/data/*
