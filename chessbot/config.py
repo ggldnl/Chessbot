@@ -1,0 +1,59 @@
+"""
+All the settings of the project.
+
+Paths are relative to the repository root, where every script is run from.
+"""
+
+from pathlib import Path
+
+# Game
+
+# Lichess personal token with the board:play and bot:play scopes: https://lichess.org/account/oauth/token/create?scopes[]=board:play&scopes[]=bot:play
+# Leave it empty to read it from the LICHESS_TOKEN environment variable
+LICHESS_TOKEN = ""
+GAME_MINUTES = 15  # per player, random opponents only for Rapid and slower (see the README)
+GAME_INCREMENT = 10  # seconds added per move
+GAME_RATED = False  # games against the computer are never rated
+OPPONENT = "computer"  # "human": a random player, "computer": the Lichess computer (Stockfish)
+COMPUTER_LEVEL = 3  # 1 (weakest) to 8 (strongest), only used against the computer
+
+# Cameras
+
+TOP_CAMERA_INDEX = 0  # /dev/videoN, the camera above the board
+WRIST_CAMERA_INDEX = None  # the camera in the gripper, None while it is not connected
+CAMERA_WIDTH = 1280  # ignored if the camera does not support it
+CAMERA_HEIGHT = 720
+
+CALIBRATION_FILE = Path("chessbot/vision/calibration/data/calibration.npz")
+CALIBRATION_FRAME = Path("chessbot/vision/calibration/data/calibration_frame.png")
+CALIBRATION_PREVIEW = Path("chessbot/vision/calibration/data/calibration_preview.png")
+
+# Change detection
+
+VISION_FPS = 5  # frames the vision looks at per second
+CHANGE_THRESHOLD = 20  # mean pixel difference (0-255) above which a square counts as changed
+MOTION_THRESHOLD = 10  # same, between two consecutive frames: above it something is moving
+SETTLE_SECONDS = 1.5  # nothing must move for this long before looking for a move
+REPORT_SECONDS = 5  # a wrong board is reported if it stays settled this long
+
+# Changed squares the move does not explain that are still accepted. Raise it if tall pieces leaning over
+# the next square make real moves fail, but every extra square makes a wrong move more likely: a hand
+# resting on a piece can look like a move
+MAX_EXTRA_CHANGES = 0
+
+# Piece recognition
+
+MODEL_FILE = Path("chessbot/vision/recognition/data/pieces_model.pt")
+DATASET_DIR = Path("chessbot/vision/recognition/data/pieces")  # one folder per label
+TRAIN_EPOCHS = 10
+TRAIN_BATCH = 64
+TRAIN_LEARNING_RATE = 1e-3
+
+# Dashboard
+
+DASHBOARD_PORT = 8000
+DASHBOARD_FEED_FPS = 10  # camera feeds are sent at most at this rate
+
+# Logging
+
+LOG_LEVEL = "INFO"  # DEBUG, INFO, WARNING, ERROR

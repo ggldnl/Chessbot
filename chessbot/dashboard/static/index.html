@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Chessbot</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <div class="brand"><span class="logo">&#9822;&#xFE0E;</span> Chessbot</div>
+    <div id="status" class="status">Connecting...</div>
+  </header>
+
+  <main>
+    <section class="card game">
+      <h2>Game</h2>
+      <div id="clock-top" class="clock"></div>
+      <div id="game-board" class="board"></div>
+      <div id="clock-bottom" class="clock"></div>
+      <div id="moves" class="moves"></div>
+    </section>
+
+    <section class="card vision">
+      <h2>Vision <span id="vision-state" class="pill">no data</span></h2>
+      <div class="vision-boards">
+        <figure>
+          <img src="calibration.png" class="board small calibration" alt="">
+          <figcaption>Calibration: the squares as the homography cuts them, from the white side</figcaption>
+        </figure>
+        <figure>
+          <div id="changes-board" class="board small"></div>
+          <figcaption>Detection: changes since the last confirmed position</figcaption>
+        </figure>
+        <figure>
+          <div id="recognition-board" class="board small"></div>
+          <figcaption id="recognition-caption">Recognition</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="card cameras">
+      <h2>Cameras</h2>
+      <div class="feeds">
+        <figure class="feed offline"><img id="feed-board" alt=""><figcaption>Board camera</figcaption></figure>
+        <figure class="feed offline"><img id="feed-top-down" alt=""><figcaption>Top-down view</figcaption></figure>
+        <figure class="feed offline"><img id="feed-wrist" alt=""><figcaption>Wrist camera</figcaption></figure>
+      </div>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>
