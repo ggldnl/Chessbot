@@ -7,4 +7,4 @@ __pycache__/
 .venv/
 
 # Exclude data folders (camera calibration parameters, manipulation policy checkpoints)
-*/data/*
+**/data/
