@@ -13,7 +13,7 @@ from torch.utils.data import DataLoader, Subset
 from torchvision import datasets, transforms
 
 from chessbot import config
-from chessbot.vision.recognition.dataset import IMAGE_PX
+from chessbot.vision.recognition.dataset import IMAGE_HEIGHT, IMAGE_WIDTH
 from chessbot.vision.recognition.model import MEAN, STD, make_model
 
 
@@ -25,12 +25,12 @@ def main():
         transforms.ColorJitter(brightness=0.3, contrast=0.3, saturation=0.3, hue=0.05),
         transforms.RandomAffine(degrees=5, translate=(0.05, 0.05), scale=(0.95, 1.05)),
         transforms.RandomHorizontalFlip(),
-        transforms.Resize((IMAGE_PX, IMAGE_PX)),
+        transforms.Resize((IMAGE_HEIGHT, IMAGE_WIDTH)),
         transforms.ToTensor(),
         transforms.Normalize(MEAN, STD),
     ])
     plain = transforms.Compose([
-        transforms.Resize((IMAGE_PX, IMAGE_PX)),
+        transforms.Resize((IMAGE_HEIGHT, IMAGE_WIDTH)),
         transforms.ToTensor(),
         transforms.Normalize(MEAN, STD),
     ])

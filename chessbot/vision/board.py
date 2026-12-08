@@ -17,13 +17,17 @@ ROT90 = np.array([[0, 1, 0], [-1, 0, BOARD_PX], [0, 0, 1]], np.float64)
 ROT180 = np.array([[-1, 0, BOARD_PX], [0, -1, BOARD_PX], [0, 0, 1]], np.float64)
 
 
+def square_origin(square):
+    # Top-left corner of a square in the top-down view
+    return chess.square_file(square) * SQUARE_PX, (7 - chess.square_rank(square)) * SQUARE_PX
+
+
 def square_crop(top_down, square, margin=0.2):
     """
     Central part of a square in the top-down view, the margin keeps out the neighbours
     """
     
-    x = chess.square_file(square) * SQUARE_PX
-    y = (7 - chess.square_rank(square)) * SQUARE_PX
+    x, y = square_origin(square)
     m = int(margin * SQUARE_PX)
     return top_down[y + m:y + SQUARE_PX - m, x + m:x + SQUARE_PX - m]
 
@@ -39,8 +43,7 @@ def draw_squares(top_down):
     
     out = top_down.copy()
     for square in chess.SQUARES:
-        x = chess.square_file(square) * SQUARE_PX
-        y = (7 - chess.square_rank(square)) * SQUARE_PX
+        x, y = square_origin(square)
         cv2.rectangle(out, (x, y), (x + SQUARE_PX, y + SQUARE_PX), (0, 0, 255), 1)
         cv2.putText(out, chess.square_name(square), (x + 4, y + 18), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 1)
     return out

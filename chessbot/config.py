@@ -19,10 +19,14 @@ COMPUTER_LEVEL = 3  # 1 (weakest) to 8 (strongest), only used against the comput
 
 # Cameras
 
-TOP_CAMERA_INDEX = 0  # /dev/videoN, the camera above the board
+TOP_CAMERA_INDEX = 2  # /dev/videoN, the camera above the board
 WRIST_CAMERA_INDEX = None  # the camera in the gripper, None while it is not connected
 CAMERA_WIDTH = 1280  # ignored if the camera does not support it
 CAMERA_HEIGHT = 720
+
+# Focal length of the top camera in pixels. None estimates it from the calibration, which fails when the
+# camera looks at the board almost straight on: then set it by hand (see notebooks/upright_crops.ipynb)
+CAMERA_FOCAL_PX = None
 
 CALIBRATION_FILE = Path("chessbot/vision/calibration/data/calibration.npz")
 CALIBRATION_FRAME = Path("chessbot/vision/calibration/data/calibration_frame.png")
@@ -42,6 +46,10 @@ REPORT_SECONDS = 5  # a wrong board is reported if it stays settled this long
 MAX_EXTRA_CHANGES = 0
 
 # Piece recognition
+
+# Height of the king (the tallest piece) divided by the side of a square: measure your set. The recognizer
+# looks at each square along the piece standing on it, up to this height
+KING_HEIGHT = 2.52
 
 MODEL_FILE = Path("chessbot/vision/recognition/data/pieces_model.pt")
 DATASET_DIR = Path("chessbot/vision/recognition/data/pieces")  # one folder per label

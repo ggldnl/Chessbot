@@ -24,8 +24,7 @@ from chessbot import config
 from chessbot.vision.camera import Camera
 from chessbot.dashboard.dashboard import Dashboard
 from chessbot.game.board import GameBoard
-from chessbot.vision.board import warp
-from chessbot.vision.calibration.homography import load_calibration
+from chessbot.vision.calibration.camera_model import load_calibration
 from chessbot.vision.recognition.dataset import label_of, square_images
 
 
@@ -68,7 +67,7 @@ def main():
         if color is not None:
             remove_color(board, not color)
     camera = Camera(config.TOP_CAMERA_INDEX)
-    H = load_calibration()
+    calibration = load_calibration()
     dashboard = Dashboard(board, top_camera=camera)
     dashboard.start()
 
@@ -79,8 +78,7 @@ def main():
     dashboard.status = "Taking pictures, vary the light a bit"
     stamp = time.strftime("%Y%m%d-%H%M%S")
     for i in range(args.frames):
-        top_down = warp(camera.grab(), H)
-        for square, image in square_images(top_down).items():
+        for square, image in square_images(camera.grab(), calibration).items():
             folder = config.DATASET_DIR / label_of(board.piece_at(square))
             folder.mkdir(parents=True, exist_ok=True)
             cv2.imwrite(str(folder / f"{stamp}_{i:03d}_{chess.square_name(square)}.png"), image)

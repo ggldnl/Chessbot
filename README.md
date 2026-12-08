@@ -75,7 +75,9 @@ A camera above the board, and two methods working together:
 - **Change detection** compares top-down views of the board square by square. Between consecutive frames it tells if something is moving (a hand, a piece, the arm); against the last confirmed position it tells which squares changed.
 - **Piece recognition**: a MobileNetV3-small classifies each square as empty or as one of the 12 pieces. It's trained on pictures of our own board and pieces, labelled automatically: we set up a known position, and the labels come from the position itself.
 
-The board is located once, empty, with OpenCV's chessboard corner detection: this gives a homography from the camera image to a top-down view of the board, where every square is a fixed crop.
+The board is located once, empty, with OpenCV's chessboard corner detection: this gives a homography from the camera image to a top-down view of the board, where every square is a fixed box. Change detection works on this view.
+
+The top-down view only fits the board plane: pieces stick out of it, and the warp stretches them away from the camera. So the calibration also derives the camera model (focal length, position and orientation of the camera) from the homography, which tells where the top of a piece standing on any square appears in the image. For each square, the recognizer gets a strip of the camera image laid along the piece standing there, turned so that the piece stands upright with its base at the bottom, and scaled so that a square always has the same size: near the camera or far from it, every square gives the same kind of picture. The only thing to measure is the height of the king. The study behind this is in `chessbot/notebooks/upright_crops.ipynb`.
 
 The camera watches the board continuously. When nothing has moved for 1.5 seconds the board is *settled*, and the matcher looks for the legal move that explains it: the squares that changed must be exactly the ones the move touches (detection), and the recognized pieces must match the position after the move (recognition). A piece held in the hand, a hand resting on the board, two pieces swapped by mistake: none of them is a legal move, so nothing is sent to the online match and the squares that look wrong are reported. Captures, castling, en passant and promotions need no special handling.
 
@@ -97,15 +99,28 @@ The checkerboard is symmetric, so the calibration cannot tell the white side fro
 | `chessbot/config.py` | All the settings: Lichess token, time control, camera, thresholds, model file, ... |
 | `chessbot/game/` | `board.py`, the game board shared by every block, `lichess.py`, the Lichess client, and `chesscom_follow.py`, the chess.com prototype |
 | `chessbot/vision/` | `vision.py`, which watches the board and waits for moves, the camera, board geometry, the matcher |
-| `chessbot/vision/calibration/` | Finds the board in the camera image: the calibration script and the homography |
+| `chessbot/vision/calibration/` | Finds the board in the camera image: the calibration script, the homography and the camera model |
 | `chessbot/vision/detection/` | Change detection |
-| `chessbot/vision/recognition/` | Piece recognition: dataset collection, training and the recognizer |
+| `chessbot/vision/recognition/` | Piece recognition: the upright image of each square, dataset collection, training and the recognizer |
+| `chessbot/notebooks/` | Preliminary studies behind the design choices |
 | `chessbot/manipulation/` | Plays a move with the arm: turns it into pick-and-places (not connected yet: the moves are logged) |
 | `chessbot/dashboard/` | Web dashboard: the game, what the vision sees, the camera feeds. It reads them from the other blocks on its own |
 | `hardware/` | Physical parts |
 | `hardware/chessboard/` | Printable board generator |
 
 </div>
+
+### Raspberry Pi
+
+Flash Raspberry Pi OS Lite (64-bit) with Raspberry Pi Imager (set the hostname, the user, SSH and Wi-Fi there), clone the repository and run, once:
+
+```bash
+bash setup_pi.sh
+```
+
+The cameras and the servo adapter need no driver. The script installs the system packages, gives the user access to the cameras and the serial ports, and names the devices after the USB port they are plugged into: `/dev/chessbot/top-camera`, `/dev/chessbot/wrist-camera` and `/dev/chessbot/arm`. The numbering of `/dev/videoN` and `/dev/ttyACMN` can change from one boot to the next, and the two cameras are the same model, so this is the only way to tell them apart: keep every cable in the port it was identified in, or run the script again. Reboot when it's done.
+
+### Environment
 
 Create the environment, then run everything from the repository root. Calibration, datasets and model weights go in the `data/` folder of the package that uses them, which is not committed.
 
@@ -118,13 +133,15 @@ All the settings are in `chessbot/config.py`, starting from the cameras to use (
 
 ### Calibration
 
-With the board empty and the camera in its final position:
+Measure the height of the king and the side of a square, and set their ratio in `config.py` (`KING_HEIGHT`). Then, with the board empty and the camera in its final position:
 
 ```bash
 python -m chessbot.vision.calibration.calibrate
 ```
 
 Open `chessbot/vision/calibration/data/calibration_preview.png`: the squares a1-h1 must be on our side of the board, at the bottom of the image. If they are on the opposite side, run it again with `--flip`. The calibration must be repeated every time the camera or the board move.
+
+The calibration also prints the camera model: the focal length with the field of view it gives, and where the camera is. The focal length is estimated from the board, which fails when the camera looks at it almost straight on: then set `CAMERA_FOCAL_PX` in `config.py`. To check the model, put some kings on the board and run `chessbot/notebooks/upright_crops.ipynb` up to step 4: the posts drawn on the camera image must end at the top of the kings.
 
 ### Dashboard
 

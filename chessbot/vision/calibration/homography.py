@@ -1,13 +1,12 @@
 """
 Finds the board in a camera image: the homography from the camera image to the top-down view
-(see vision/board.py), saved by the calibration and loaded by every tool that looks at the board.
+(see vision/board.py). The calibration builds the camera model on it (see camera_model.py).
 """
 
 import chess
 import cv2
 import numpy as np
 
-from chessbot import config
 from chessbot.vision.board import ROT90, SQUARE_PX, square_crop, warp
 
 
@@ -51,15 +50,6 @@ def find_homography(image):
     light = sum(square_crop(top_down, sq).mean() for sq in chess.SQUARES if (chess.square_file(sq) + chess.square_rank(sq)) % 2 == 1)
     if dark > light:
         H = ROT90 @ H
-    
+
     return H
 
-
-def save_calibration(H):
-    np.savez(config.CALIBRATION_FILE, H=H)
-
-
-def load_calibration():
-    if not config.CALIBRATION_FILE.exists():
-        raise FileNotFoundError("No board calibration, run: python -m chessbot.vision.calibration.calibrate")
-    return np.load(config.CALIBRATION_FILE)["H"]

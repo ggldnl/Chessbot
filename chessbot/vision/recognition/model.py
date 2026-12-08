@@ -1,8 +1,8 @@
 """
-Piece recognition: a MobileNetV3-small classifies each square of the top-down view
+Piece recognition: a MobileNetV3-small classifies the upright image of each square (see dataset.py)
 as empty or as one of the 12 pieces.
 
-The labels are the folder names of the dataset (see dataset.py) and are saved with the weights.
+The labels are the folder names of the dataset and are saved with the weights.
 """
 
 import logging
@@ -15,7 +15,6 @@ import torch
 import torchvision
 
 from chessbot import config
-from chessbot.vision.recognition.dataset import square_images
 
 log = logging.getLogger(__name__)
 
@@ -50,9 +49,8 @@ class PieceRecognizer:
         self.model.load_state_dict(checkpoint["weights"])
         self.model.eval()
 
-    def predict(self, top_down):
-        # {square: {label: probability}}
-        images = square_images(top_down)
+    def predict(self, images):
+        # {square: image} -> {square: {label: probability}}
         batch = torch.stack([to_tensor(images[sq]) for sq in chess.SQUARES])
         with torch.no_grad():
             probs = torch.softmax(self.model(batch), dim=1).numpy()

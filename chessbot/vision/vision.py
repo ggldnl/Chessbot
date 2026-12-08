@@ -28,10 +28,10 @@ import cv2
 
 from chessbot import config
 from chessbot.vision.board import warp
-from chessbot.vision.calibration.homography import load_calibration
+from chessbot.vision.calibration.camera_model import load_calibration
 from chessbot.vision.detection.changes import is_moving, square_changes
 from chessbot.vision.matcher import match_move, touched_squares
-from chessbot.vision.recognition.dataset import label_of
+from chessbot.vision.recognition.dataset import label_of, square_images
 from chessbot.vision.recognition.model import PieceRecognizer
 
 log = logging.getLogger(__name__)
@@ -61,7 +61,7 @@ class Vision:
         self.board = board
         self.camera = camera
         self.recognizer = PieceRecognizer(model_file)
-        self.H = load_calibration()
+        self.calibration = load_calibration()
         self.human_side = chess.WHITE  # the color sitting on the human's side of the board, set by start()
         self.reference = None  # the last settled frame that showed the board as expected
         self.previous = None  # the frame before, to tell if something is moving
@@ -73,10 +73,17 @@ class Vision:
 
     def to_top_down(self, frame):
         # The top-down view of a camera image, the human's side at the bottom
-        top_down = warp(frame, self.H)
+        top_down = warp(frame, self.calibration.H)
         if self.human_side == chess.BLACK:  # the calibration is made from the white side
             top_down = cv2.rotate(top_down, cv2.ROTATE_180)
         return top_down
+
+    def square_images(self, frame):
+        # The recognizer's image of every square, named after the squares of the game
+        images = square_images(frame, self.calibration)
+        if self.human_side == chess.BLACK:  # the calibration is made from the white side: a1 is where h8 is
+            images = {63 - sq: image for sq, image in images.items()}
+        return images
 
     def start(self, human_side=chess.WHITE):
         # Start watching: the current frame is the reference, it must show the game board
@@ -109,7 +116,7 @@ class Vision:
         settled_for = time.time() - self.last_motion - config.SETTLE_SECONDS
         if settled_for >= 0:
             result.settled, result.settled_for = True, settled_for
-            result.probs = self.recognizer.predict(top_down)
+            result.probs = self.recognizer.predict(self.square_images(frame))
             match = match_move(self.board, result.changes, result.probs, already_changed)
             result.move, result.wrong, result.expected = match.move, match.wrong, match.expected
         self.last = result
