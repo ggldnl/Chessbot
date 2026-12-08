@@ -57,6 +57,18 @@ TRAIN_EPOCHS = 10
 TRAIN_BATCH = 64
 TRAIN_LEARNING_RATE = 1e-3
 
+# Manipulation
+
+ARM_MODEL = Path("hardware/arm/arm.urdf")  # the inverse kinematics reads the geometry of the arm from here
+SQUARE_SIZE = 0.025  # side of a square of the physical board, metres
+
+# Where the arm stands. Board frame: origin at the centre of the board on the playing surface, x from the a
+# file towards the h file, y from rank 1 towards rank 8. The arm is bolted at the height of the playing
+# surface, ARM_POSITION is its shoulder pan axis (x, y) in metres, ARM_YAW the direction it reaches with
+# the pan at 0, in degrees from the board x axis (-90: towards rank 1)
+ARM_POSITION = (-0.090, 0.17655)
+ARM_YAW = -90
+
 # Dashboard
 
 DASHBOARD_PORT = 8000

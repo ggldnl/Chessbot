@@ -103,7 +103,7 @@ The checkerboard is symmetric, so the calibration cannot tell the white side fro
 | `chessbot/vision/detection/` | Change detection |
 | `chessbot/vision/recognition/` | Piece recognition: the upright image of each square, dataset collection, training and the recognizer |
 | `chessbot/notebooks/` | Preliminary studies behind the design choices |
-| `chessbot/manipulation/` | Plays a move with the arm: turns it into pick-and-places (not connected yet: the moves are logged) |
+| `chessbot/manipulation/` | Plays a move with the arm: `manipulator.py` turns it into pick-and-places (not connected yet: the moves are logged), `kinematics.py` computes the joint angles that reach a square, from the arm's URDF |
 | `chessbot/dashboard/` | Web dashboard: the game, what the vision sees, the camera feeds. It reads them from the other blocks on its own |
 | `hardware/` | Physical parts |
 | `hardware/chessboard/` | Printable board generator |
@@ -171,7 +171,11 @@ You can watch the arm in simulation:
 python -m mujoco.viewer --mjcf hardware/arm/arm.xml
 ```
 
-By default this applies random joint targets, don't worry if the arm goes crazy.
+By default this applies random joint targets, don't worry if the arm goes crazy. You can also print the inverse kinematics solution to approach a cell from above:
+
+```bash
+python -m chessbot.manipulation.kinematics e2 e4 e6 e8
+```
 
 ### Playing
 
