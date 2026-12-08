@@ -1,0 +1,376 @@
+<?xml version='1.0' encoding='utf-8'?>
+<robot name="chessbot_arm">
+  <link name="base">
+    <inertial>
+      <origin xyz="-0.022395355 0 0.024272522" rpy="1.570796327 0 1.570796327" />
+      <mass value="0.0371153" />
+      <inertia ixx="1.64203e-05" iyy="1.47918e-05" izz="1.43664e-05" ixy="0" iyz="-2.07305e-06" ixz="0" />
+    </inertial>
+    <visual name="base_visual">
+      <origin xyz="-0.03805 0 0.015" rpy="1.570796327 0 1.570796327" />
+      <geometry>
+        <mesh filename="meshes/base.stl" scale="0.001 0.001 0.001" />
+      </geometry>
+    </visual>
+    <collision name="base_collision">
+      <origin xyz="-0.03805 0 0.015" rpy="1.570796327 0 1.570796327" />
+      <geometry>
+        <mesh filename="meshes/base.stl" scale="0.001 0.001 0.001" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="shoulder_pan_motor">
+    <inertial>
+      <origin xyz="0.010250632 0.016562848 0.020456074" rpy="0 0 0" />
+      <mass value="0.265828" />
+      <inertia ixx="6.80452e-05" iyy="5.78927e-05" izz="3.60595e-05" ixy="3.42189e-09" iyz="5.30454e-07" ixz="1.9766e-09" />
+    </inertial>
+    <visual name="shoulder_pan_motor_visual">
+      <origin xyz="0.01025 0.016000005 0.032750001" rpy="0 1.570796327 0" />
+      <geometry>
+        <mesh filename="meshes/sts3215.stl" scale="0.001 0.001 0.001" />
+      </geometry>
+    </visual>
+    <collision name="shoulder_pan_motor_collision">
+      <origin xyz="0.01025 0.016000005 0.032750001" rpy="0 1.570796327 0" />
+      <geometry>
+        <mesh filename="meshes/sts3215.stl" scale="0.001 0.001 0.001" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="shoulder">
+    <inertial>
+      <origin xyz="1.3368e-05 -0.015574945 -0.029254069" rpy="0 0 0" />
+      <mass value="0.0566268" />
+      <inertia ixx="1.8804e-05" iyy="1.44893e-05" izz="1.78573e-05" ixy="6.07991e-10" iyz="3.82379e-07" ixz="1.66232e-09" />
+    </inertial>
+    <visual name="shoulder_visual">
+      <origin xyz="0.01925 -0.028100005 -0.031450001" rpy="1.570796327 -1.570796327 0" />
+      <geometry>
+        <mesh filename="meshes/shoulder.stl" scale="0.001 0.001 0.001" />
+      </geometry>
+    </visual>
+    <collision name="shoulder_collision">
+      <origin xyz="0.01925 -0.028100005 -0.031450001" rpy="1.570796327 -1.570796327 0" />
+      <geometry>
+        <mesh filename="meshes/shoulder.stl" scale="0.001 0.001 0.001" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="shoulder_lift_motor">
+    <inertial>
+      <origin xyz="-0.016562843 -0.020456078 -0.010249369" rpy="0 0 0" />
+      <mass value="0.265828" />
+      <inertia ixx="5.78927e-05" iyy="3.60595e-05" izz="6.80452e-05" ixy="5.30454e-07" iyz="-1.9766e-09" ixz="-3.42189e-09" />
+    </inertial>
+    <visual name="shoulder_lift_motor_visual">
+      <origin xyz="-0.016 -0.032750005 -0.010250001" rpy="0 0 1.570796327" />
+      <geometry>
+        <mesh filename="meshes/sts3215.stl" scale="0.001 0.001 0.001" />
+      </geometry>
+    </visual>
+    <collision name="shoulder_lift_motor_collision">
+      <origin xyz="-0.016 -0.032750005 -0.010250001" rpy="0 0 1.570796327" />
+      <geometry>
+        <mesh filename="meshes/sts3215.stl" scale="0.001 0.001 0.001" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="upper_arm">
+    <inertial>
+      <origin xyz="-0.018639874 0.000295153 0.060307903" rpy="0 0 0" />
+      <mass value="0.0754096" />
+      <inertia ixx="7.21439e-05" iyy="8.0452e-05" izz="1.31189e-05" ixy="-1.59712e-08" iyz="-1.13799e-06" ixz="-3.82431e-08" />
+    </inertial>
+    <visual name="upper_arm_visual">
+      <origin xyz="0.0006 0.009599995 0.111449999" rpy="1.570796327 -1.570796327 0" />
+      <geometry>
+        <mesh filename="meshes/upper_arm.stl" scale="0.001 0.001 0.001" />
+      </geometry>
+    </visual>
+    <collision name="upper_arm_collision">
+      <origin xyz="0.0006 0.009599995 0.111449999" rpy="1.570796327 -1.570796327 0" />
+      <geometry>
+        <mesh filename="meshes/upper_arm.stl" scale="0.001 0.001 0.001" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="elbow_flex_motor">
+    <inertial>
+      <origin xyz="-0.016562843 -0.020456078 -0.010249369" rpy="0 0 0" />
+      <mass value="0.265828" />
+      <inertia ixx="5.78927e-05" iyy="3.60595e-05" izz="6.80452e-05" ixy="5.30454e-07" iyz="-1.9766e-09" ixz="-3.42189e-09" />
+    </inertial>
+    <visual name="elbow_flex_motor_visual">
+      <origin xyz="-0.016 -0.032750005 -0.010250001" rpy="0 0 1.570796327" />
+      <geometry>
+        <mesh filename="meshes/sts3215.stl" scale="0.001 0.001 0.001" />
+      </geometry>
+    </visual>
+    <collision name="elbow_flex_motor_collision">
+      <origin xyz="-0.016 -0.032750005 -0.010250001" rpy="0 0 1.570796327" />
+      <geometry>
+        <mesh filename="meshes/sts3215.stl" scale="0.001 0.001 0.001" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="forearm">
+    <inertial>
+      <origin xyz="-0.018635126 -0.000688175 -0.059336103" rpy="0 0 0" />
+      <mass value="0.0753876" />
+      <inertia ixx="6.52902e-05" iyy="7.25394e-05" izz="1.41636e-05" ixy="3.65676e-09" iyz="-2.27117e-06" ixz="5.29488e-09" />
+    </inertial>
+    <visual name="forearm_visual">
+      <origin xyz="0.0006 -0.005850005 -0.096000001" rpy="3.141592654 0 -1.570796327" />
+      <geometry>
+        <mesh filename="meshes/forearm.stl" scale="0.001 0.001 0.001" />
+      </geometry>
+    </visual>
+    <collision name="forearm_collision">
+      <origin xyz="0.0006 -0.005850005 -0.096000001" rpy="3.141592654 0 -1.570796327" />
+      <geometry>
+        <mesh filename="meshes/forearm.stl" scale="0.001 0.001 0.001" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="wrist_flex_motor">
+    <inertial>
+      <origin xyz="-0.016562843 0.010249363 -0.020456074" rpy="0 0 0" />
+      <mass value="0.265828" />
+      <inertia ixx="5.78927e-05" iyy="6.80452e-05" izz="3.60595e-05" ixy="3.42189e-09" iyz="1.9766e-09" ixz="5.30454e-07" />
+    </inertial>
+    <visual name="wrist_flex_motor_visual">
+      <origin xyz="-0.016 0.010249995 -0.032750001" rpy="1.570796327 -1.570796327 0" />
+      <geometry>
+        <mesh filename="meshes/sts3215.stl" scale="0.001 0.001 0.001" />
+      </geometry>
+    </visual>
+    <collision name="wrist_flex_motor_collision">
+      <origin xyz="-0.016 0.010249995 -0.032750001" rpy="1.570796327 -1.570796327 0" />
+      <geometry>
+        <mesh filename="meshes/sts3215.stl" scale="0.001 0.001 0.001" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="wrist">
+    <inertial>
+      <origin xyz="-0.027344306 -5.2299e-05 -0.024309332" rpy="0 0 0" />
+      <mass value="0.0144757" />
+      <inertia ixx="4.64669e-06" iyy="6.10011e-06" izz="4.59495e-06" ixy="-1.94379e-08" iyz="-6.16248e-09" ixz="-1.21688e-06" />
+    </inertial>
+    <visual name="wrist_visual">
+      <origin xyz="-0.0413 -0.019250005 -0.032450001" rpy="0 1.570796327 0" />
+      <geometry>
+        <mesh filename="meshes/wrist.stl" scale="0.001 0.001 0.001" />
+      </geometry>
+    </visual>
+    <collision name="wrist_collision">
+      <origin xyz="-0.0413 -0.019250005 -0.032450001" rpy="0 1.570796327 0" />
+      <geometry>
+        <mesh filename="meshes/wrist.stl" scale="0.001 0.001 0.001" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="wrist_roll_motor">
+    <inertial>
+      <origin xyz="0.020456073 0.016562838 0.010249366" rpy="0 0 0" />
+      <mass value="0.265828" />
+      <inertia ixx="3.60595e-05" iyy="5.78927e-05" izz="6.80452e-05" ixy="5.30454e-07" iyz="-3.42189e-09" ixz="-1.9766e-09" />
+    </inertial>
+    <visual name="wrist_roll_motor_visual">
+      <origin xyz="0.03275 0.015999995 0.010249999" rpy="3.141592654 0 -3.141592654" />
+      <geometry>
+        <mesh filename="meshes/sts3215.stl" scale="0.001 0.001 0.001" />
+      </geometry>
+    </visual>
+    <collision name="wrist_roll_motor_collision">
+      <origin xyz="0.03275 0.015999995 0.010249999" rpy="3.141592654 0 -3.141592654" />
+      <geometry>
+        <mesh filename="meshes/sts3215.stl" scale="0.001 0.001 0.001" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="gripper">
+    <inertial>
+      <origin xyz="8.0245e-05 -0.012107445 -2.62e-06" rpy="0 0 0" />
+      <mass value="0.0156305" />
+      <inertia ixx="2.90168e-06" iyy="3.61678e-06" izz="2.45398e-06" ixy="9.39774e-09" iyz="-1.2777e-08" ixz="0" />
+    </inertial>
+    <visual name="gripper_visual">
+      <origin xyz="0 -0.009999995 0.019250001" rpy="-1.570796327 0 3.141592654" />
+      <geometry>
+        <mesh filename="meshes/gripper.stl" scale="0.001 0.001 0.001" />
+      </geometry>
+    </visual>
+    <collision name="gripper_collision">
+      <origin xyz="0 -0.009999995 0.019250001" rpy="-1.570796327 0 3.141592654" />
+      <geometry>
+        <mesh filename="meshes/gripper.stl" scale="0.001 0.001 0.001" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="gripper_motor">
+    <inertial>
+      <origin xyz="0.010249368 -0.020456068 -0.016562841" rpy="0 0 0" />
+      <mass value="0.265828" />
+      <inertia ixx="6.80452e-05" iyy="3.60595e-05" izz="5.78927e-05" ixy="1.9766e-09" iyz="5.30454e-07" ixz="3.42189e-09" />
+    </inertial>
+    <visual name="gripper_motor_visual">
+      <origin xyz="0.01025 -0.032749995 -0.015999999" rpy="-1.570796327 0 1.570796327" />
+      <geometry>
+        <mesh filename="meshes/sts3215.stl" scale="0.001 0.001 0.001" />
+      </geometry>
+    </visual>
+    <collision name="gripper_motor_collision">
+      <origin xyz="0.01025 -0.032749995 -0.015999999" rpy="-1.570796327 0 1.570796327" />
+      <geometry>
+        <mesh filename="meshes/sts3215.stl" scale="0.001 0.001 0.001" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="moving_jaw">
+    <inertial>
+      <origin xyz="0.011367027 0.004137255 0.018649999" rpy="0 0 0" />
+      <mass value="0.00644362" />
+      <inertia ixx="2.05678e-06" iyy="2.2187e-06" izz="6.0876e-07" ixy="-6.79331e-08" iyz="0" ixz="0" />
+    </inertial>
+    <visual name="moving_jaw_visual">
+      <origin xyz="0.018793852 0.006840398 0.018649999" rpy="2.792526803 1.570796327 0" />
+      <geometry>
+        <mesh filename="meshes/moving_jaw.stl" scale="0.001 0.001 0.001" />
+      </geometry>
+    </visual>
+    <collision name="moving_jaw_collision">
+      <origin xyz="0.018793852 0.006840398 0.018649999" rpy="2.792526803 1.570796327 0" />
+      <geometry>
+        <mesh filename="meshes/moving_jaw.stl" scale="0.001 0.001 0.001" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="moving_finger">
+    <inertial>
+      <origin xyz="-0.003953481 -0.005656859 0.016546575" rpy="0 0 0" />
+      <mass value="0.00653519" />
+      <inertia ixx="9.22451e-07" iyy="9.69057e-07" izz="4.8082e-07" ixy="0" iyz="0" ixz="3.89477e-07" />
+    </inertial>
+    <visual name="moving_finger_visual">
+      <origin xyz="0.001348636 -0.015656859 -0.003705341" rpy="-1.570796327 -0.34906585 0" />
+      <geometry>
+        <mesh filename="meshes/moving_finger.stl" scale="0.001 0.001 0.001" />
+      </geometry>
+    </visual>
+    <collision name="moving_finger_collision">
+      <origin xyz="0.001348636 -0.015656859 -0.003705341" rpy="-1.570796327 -0.34906585 0" />
+      <geometry>
+        <mesh filename="meshes/moving_finger.stl" scale="0.001 0.001 0.001" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="fixed_finger">
+    <inertial>
+      <origin xyz="-0.033725104 0.005656855 0.002272815" rpy="0 0 0" />
+      <mass value="0.0122209" />
+      <inertia ixx="6.1825e-07" iyy="5.5152e-06" izz="5.71021e-06" ixy="0" iyz="0" ixz="-6.01884e-07" />
+    </inertial>
+    <visual name="fixed_finger_visual">
+      <origin xyz="0.00394315 -0.004343145 0" rpy="-1.570796327 -1.570796327 0" />
+      <geometry>
+        <mesh filename="meshes/fixed_finger.stl" scale="0.001 0.001 0.001" />
+      </geometry>
+    </visual>
+    <collision name="fixed_finger_collision">
+      <origin xyz="0.00394315 -0.004343145 0" rpy="-1.570796327 -1.570796327 0" />
+      <geometry>
+        <mesh filename="meshes/fixed_finger.stl" scale="0.001 0.001 0.001" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="grip" />
+  <joint name="base_to_shoulder_pan_motor" type="fixed">
+    <origin xyz="-0.032750001 -0.01025 0.017999995" rpy="1.570796327 0 1.570796327" />
+    <parent link="base" />
+    <child link="shoulder_pan_motor" />
+  </joint>
+  <joint name="shoulder_pan" type="revolute">
+    <origin xyz="0.01025 -0.00205 0.03275" rpy="3.141592654 0 0" />
+    <parent link="shoulder_pan_motor" />
+    <child link="shoulder" />
+    <axis xyz="0 -1 0" />
+    <limit lower="-1.570796" upper="1.570796" effort="1000000" velocity="1000000" />
+  </joint>
+  <joint name="shoulder_to_shoulder_lift_motor" type="fixed">
+    <origin xyz="0.01625 -0.0334 -0.0212" rpy="0 0 0" />
+    <parent link="shoulder" />
+    <child link="shoulder_lift_motor" />
+  </joint>
+  <joint name="shoulder_lift" type="revolute">
+    <origin xyz="0.00205 -0.03275 -0.01025" rpy="0 0 0" />
+    <parent link="shoulder_lift_motor" />
+    <child link="upper_arm" />
+    <axis xyz="-1 0 0" />
+    <limit lower="-3.141593" upper="0" effort="1000000" velocity="1000000" />
+  </joint>
+  <joint name="upper_arm_to_elbow_flex_motor" type="fixed">
+    <origin xyz="-0.0024 0.0043 0.1217" rpy="0 0 0" />
+    <parent link="upper_arm" />
+    <child link="elbow_flex_motor" />
+  </joint>
+  <joint name="elbow_flex" type="revolute">
+    <origin xyz="0.00205 -0.03275 -0.01025" rpy="0 0 0" />
+    <parent link="elbow_flex_motor" />
+    <child link="forearm" />
+    <axis xyz="-1 0 0" />
+    <limit lower="0" upper="3.141593" effort="1000000" velocity="1000000" />
+  </joint>
+  <joint name="forearm_to_wrist_flex_motor" type="fixed">
+    <origin xyz="-0.0024 -0.0161 -0.1013" rpy="0 0 0" />
+    <parent link="forearm" />
+    <child link="wrist_flex_motor" />
+  </joint>
+  <joint name="wrist_flex" type="revolute">
+    <origin xyz="0.00205 0.01025 -0.03275" rpy="0 0 0" />
+    <parent link="wrist_flex_motor" />
+    <child link="wrist" />
+    <axis xyz="-1 0 0" />
+    <limit lower="-1.570796" upper="1.570796" effort="1000000" velocity="1000000" />
+  </joint>
+  <joint name="wrist_to_wrist_roll_motor" type="fixed">
+    <origin xyz="-0.036 -0.01625 -0.0427" rpy="0 0 0" />
+    <parent link="wrist" />
+    <child link="wrist_roll_motor" />
+  </joint>
+  <joint name="wrist_roll" type="revolute">
+    <origin xyz="0.03275 0.03505 0.01025" rpy="3.141592654 0 0" />
+    <parent link="wrist_roll_motor" />
+    <child link="gripper" />
+    <axis xyz="0 1 0" />
+    <limit lower="0" upper="3.141593" effort="1000000" velocity="1000000" />
+  </joint>
+  <joint name="gripper_to_gripper_motor" type="fixed">
+    <origin xyz="-0.01025 -0.0153 0.01625" rpy="0 0 0" />
+    <parent link="gripper" />
+    <child link="gripper_motor" />
+  </joint>
+  <joint name="gripper" type="revolute">
+    <origin xyz="0.01025 -0.03275 0.00205" rpy="-3.141592654 0 0" />
+    <parent link="gripper_motor" />
+    <child link="moving_jaw" />
+    <axis xyz="0 0 1" />
+    <limit lower="-0.261799" upper="0.349066" effort="1000000" velocity="1000000" />
+  </joint>
+  <joint name="moving_jaw_to_moving_finger" type="fixed">
+    <origin xyz="0.02072861 0.00152469 0.01299314" rpy="-1.570796327 0 0" />
+    <parent link="moving_jaw" />
+    <child link="moving_finger" />
+  </joint>
+  <joint name="gripper_to_fixed_finger" type="fixed">
+    <origin xyz="-0.01545 -0.01412847 0.0058363" rpy="-1.570796327 0 1.570796327" />
+    <parent link="gripper" />
+    <child link="fixed_finger" />
+  </joint>
+  <joint name="gripper_to_grip" type="fixed">
+    <origin xyz="0 -0.08444 0" rpy="0 0 0" />
+    <parent link="gripper" />
+    <child link="grip" />
+  </joint>
+</robot>

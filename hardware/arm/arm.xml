@@ -1,0 +1,84 @@
+<mujoco model="chessbot_arm">
+  <compiler angle="radian" />
+  <asset>
+    <mesh name="sts3215" file="meshes/sts3215.stl" scale="0.001 0.001 0.001" />
+    <mesh name="base" file="meshes/base.stl" scale="0.001 0.001 0.001" />
+    <mesh name="shoulder" file="meshes/shoulder.stl" scale="0.001 0.001 0.001" />
+    <mesh name="upper_arm" file="meshes/upper_arm.stl" scale="0.001 0.001 0.001" />
+    <mesh name="forearm" file="meshes/forearm.stl" scale="0.001 0.001 0.001" />
+    <mesh name="wrist" file="meshes/wrist.stl" scale="0.001 0.001 0.001" />
+    <mesh name="gripper" file="meshes/gripper.stl" scale="0.001 0.001 0.001" />
+    <mesh name="moving_jaw" file="meshes/moving_jaw.stl" scale="0.001 0.001 0.001" />
+    <mesh name="moving_finger" file="meshes/moving_finger.stl" scale="0.001 0.001 0.001" />
+    <mesh name="fixed_finger" file="meshes/fixed_finger.stl" scale="0.001 0.001 0.001" />
+  </asset>
+  <worldbody>
+    <body name="base">
+      <geom name="base" type="mesh" mesh="base" pos="-0.03805 0 0.015" quat="0.5 0.5 0.5 0.5" />
+      <inertial mass="0.0371153" pos="-0.022395355 0 0.024272522" fullinertia="1.43664e-05 1.64203e-05 1.47918e-05 0 -2.07305e-06 0" />
+      <body name="shoulder_pan_motor" pos="0 0 0.034" quat="0 0 0.707106781 0.707106781">
+        <geom name="shoulder_pan_motor" type="mesh" mesh="sts3215" />
+        <inertial mass="0.265828" pos="0.012293927 0.000562843 6.32e-07" fullinertia="3.60595e-05 5.78927e-05 6.80452e-05 -5.30454e-07 -1.9766e-09 3.42189e-09" />
+        <body name="shoulder" pos="-0.03145 0.01005 0.01925" euler="-1.570796327 0 0">
+          <joint name="shoulder_pan" type="hinge" axis="0 0 1" pos="0.031450141 0.01925 -0.028099655" range="-1.570796 1.570796" />
+          <geom name="shoulder" type="mesh" mesh="shoulder" />
+          <inertial mass="0.0566268" pos="0.002195932 0.019236632 -0.01252506" fullinertia="1.78573e-05 1.8804e-05 1.44893e-05 -1.66232e-09 -3.82379e-07 6.07991e-10" />
+          <body name="shoulder_lift_motor" pos="0 0.019 0.03805" euler="0 1.570796327 0">
+            <geom name="shoulder_lift_motor" type="mesh" mesh="sts3215" />
+            <inertial mass="0.265828" pos="0.012293927 0.000562843 6.32e-07" fullinertia="3.60595e-05 5.78927e-05 6.80452e-05 -5.30454e-07 -1.9766e-09 3.42189e-09" />
+            <body name="upper_arm" pos="0.0096 -0.01865 0.11145" euler="0 -1.570796327 0">
+              <joint name="shoulder_lift" type="hinge" axis="0 1 0" pos="-0.111449859 0.0006 0.009600345" range="-3.141593 0" />
+              <geom name="upper_arm" type="mesh" mesh="upper_arm" />
+              <inertial mass="0.0754096" pos="-0.051142096 0.019239874 0.009304842" fullinertia="1.31189e-05 7.21439e-05 8.0452e-05 3.82431e-08 1.13799e-06 -1.59712e-08" />
+              <body name="elbow_flex_motor" pos="0 0.019 0.03805" euler="0 1.570796327 0">
+                <geom name="elbow_flex_motor" type="mesh" mesh="sts3215" />
+                <inertial mass="0.265828" pos="0.012293927 0.000562843 6.32e-07" fullinertia="3.60595e-05 5.78927e-05 6.80452e-05 -5.30454e-07 -1.9766e-09 3.42189e-09" />
+                <body name="forearm" pos="-0.00585 -0.01865 -0.096" euler="-3.141592654 0 3.141592654">
+                  <joint name="elbow_flex" type="hinge" axis="0 1 0" pos="-0.005849655 0.0006 -0.096000141" range="0 3.141593" />
+                  <geom name="forearm" type="mesh" mesh="forearm" />
+                  <inertial mass="0.0753876" pos="-0.00516183 0.019235126 -0.036663898" fullinertia="7.25394e-05 6.52902e-05 1.41636e-05 3.65676e-09 -2.27117e-06 5.29488e-09" />
+                  <body name="wrist_flex_motor" pos="0 0.019 0.03805" euler="0 1.570796327 0">
+                    <geom name="wrist_flex_motor" type="mesh" mesh="sts3215" />
+                    <inertial mass="0.265828" pos="0.012293927 0.000562843 6.32e-07" fullinertia="3.60595e-05 5.78927e-05 6.80452e-05 -5.30454e-07 -1.9766e-09 3.42189e-09" />
+                    <body name="wrist" pos="-0.03245 0.02325 0.01925" euler="1.570796327 0 -3.141592654">
+                      <joint name="wrist_flex" type="hinge" axis="0 0 -1" pos="-0.032450141 0.019249655 0.0413" range="-1.570796 1.570796" />
+                      <geom name="wrist" type="mesh" mesh="wrist" />
+                      <inertial mass="0.0144757" pos="-0.008140669 0.019197706 0.013955694" fullinertia="4.59495e-06 6.10011e-06 4.64669e-06 6.16248e-09 1.21688e-06 -1.94379e-08" />
+                      <body name="wrist_roll_motor" pos="0 0.019 0.03805" euler="0 1.570796327 0">
+                        <geom name="wrist_roll_motor" type="mesh" mesh="sts3215" />
+                        <inertial mass="0.265828" pos="0.012293927 0.000562843 6.32e-07" fullinertia="3.60595e-05 5.78927e-05 6.80452e-05 -5.30454e-07 -1.9766e-09 3.42189e-09" />
+                        <body name="gripper" pos="0 0.02905 0.01925" euler="-1.570796327 0 0">
+                          <joint name="wrist_roll" type="hinge" axis="0 0 -1" pos="0 0.019250141 -0.010000345" range="0 3.141593" />
+                          <geom name="gripper" type="mesh" mesh="gripper" />
+                          <inertial mass="0.0156305" pos="-8.0245e-05 0.019252621 0.00210745" fullinertia="2.90168e-06 2.45398e-06 3.61678e-06 0 9.39774e-09 -1.2777e-08" />
+                          <body name="gripper_motor" pos="0 0.019 0.03805" euler="0 1.570796327 0">
+                            <geom name="gripper_motor" type="mesh" mesh="sts3215" />
+                            <inertial mass="0.265828" pos="0.012293927 0.000562843 6.32e-07" fullinertia="3.60595e-05 5.78927e-05 6.80452e-05 -5.30454e-07 -1.9766e-09 3.42189e-09" />
+                            <body name="moving_jaw" pos="-0.006840403 0.0006 -0.018793852" euler="0 0.34906585 -1.570796327">
+                              <joint name="gripper" type="hinge" axis="-1 0 0" pos="0.018649859 3.24e-07 0.020000118" range="-0.261799 0.349066" />
+                              <geom name="moving_jaw" type="mesh" mesh="moving_jaw" />
+                              <inertial mass="0.00644362" pos="0 0 0.007903463" fullinertia="6.0876e-07 2.24342e-06 2.03205e-06 0 0 0" />
+                              <body name="moving_finger" pos="-0.01 0.0096 0" euler="0 1.570796327 0">
+                                <geom name="moving_finger" type="mesh" mesh="moving_finger" />
+                                <inertial mass="0.00653519" pos="0.001944203 -0.020844006 0.01" fullinertia="1.12114e-06 2.8213e-07 9.69057e-07 -1.56419e-07 0 0" />
+                              </body>
+                            </body>
+                          </body>
+                          <body name="fixed_finger" pos="0.01545 0.009070557 0.000185325" euler="-1.570796327 0 0">
+                            <geom name="fixed_finger" type="mesh" mesh="fixed_finger" />
+                            <inertial mass="0.0122209" pos="0.002272815 -0.037668254 0.01" fullinertia="5.71021e-06 6.1825e-07 5.5152e-06 -6.01884e-07 0 0" />
+                          </body>
+                          <site name="grip" pos="0 0.01925 0.07444" size="0.002" />
+                        </body>
+                      </body>
+                    </body>
+                  </body>
+                </body>
+              </body>
+            </body>
+          </body>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+</mujoco>

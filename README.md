@@ -107,18 +107,13 @@ The checkerboard is symmetric, so the calibration cannot tell the white side fro
 | `chessbot/dashboard/` | Web dashboard: the game, what the vision sees, the camera feeds. It reads them from the other blocks on its own |
 | `hardware/` | Physical parts |
 | `hardware/chessboard/` | Printable board generator |
+| `hardware/arm/` | Model of the arm (URDF and MJCF, with the meshes) |
 
 </div>
 
 ### Raspberry Pi
 
-Flash Raspberry Pi OS Lite (64-bit) with Raspberry Pi Imager (set the hostname, the user, SSH and Wi-Fi there), clone the repository and run, once:
-
-```bash
-bash setup_pi.sh
-```
-
-The cameras and the servo adapter need no driver. The script installs the system packages, gives the user access to the cameras and the serial ports, and names the devices after the USB port they are plugged into: `/dev/chessbot/top-camera`, `/dev/chessbot/wrist-camera` and `/dev/chessbot/arm`. The numbering of `/dev/videoN` and `/dev/ttyACMN` can change from one boot to the next, and the two cameras are the same model, so this is the only way to tell them apart: keep every cable in the port it was identified in, or run the script again. Reboot when it's done.
+Flash Raspberry Pi OS Lite (64-bit) with Raspberry Pi Imager (set the hostname, the user, SSH and Wi-Fi there) and clone the repository.
 
 ### Environment
 
@@ -168,16 +163,15 @@ Until there is a trained model, an untrained one lets everything run: the dashbo
 python -m chessbot.vision.recognition.empty_model
 ```
 
-### Testbench
+### Watching the arm in simulation
 
-Play both sides of a game on the board, the detected moves are printed and shown on the dashboard:
+You can watch the arm in simulation:
 
 ```bash
-python -m chessbot.testbench
-python -m chessbot.testbench --fen "4k3/8/8/8/8/8/4P3/4K3 w - - 0 1"  # start from a position with few pieces
+python -m mujoco.viewer --mjcf hardware/arm/arm.xml
 ```
 
-The thresholds (`CHANGE_THRESHOLD`, `MOTION_THRESHOLD`) and the settle time (`SETTLE_SECONDS`) are in `config.py`.
+By default this applies random joint targets, don't worry if the arm goes crazy.
 
 ### Playing
 
