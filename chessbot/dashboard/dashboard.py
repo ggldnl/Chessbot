@@ -6,6 +6,7 @@ the rest of the program never has to feed it, and the camera feeds stay live wha
 is doing. The only thing pushed to it is the status line (dashboard.status = "...").
 The log lines of the whole program reach it through a logging handler.
 Every block is optional, so the vision tools can show only what they have.
+Every board is shown from the human's side, with the squares named after the color the vision read there.
 
 The page polls /state a few times per second, asking only for the log lines it does not have yet,
 and shows the feeds as MJPEG streams.
@@ -20,23 +21,32 @@ import time
 
 import chess
 import cv2
-from flask import Flask, Response, abort, jsonify, request, send_file
+from flask import Flask, Response, abort, jsonify, request
 
 from chessbot import config
-from chessbot.vision.board import draw_squares
+from chessbot.vision.board import draw_squares, warp, warp_wide
+from chessbot.vision.calibration.camera_model import load_calibration
 
 log = logging.getLogger(__name__)
 
 
-def game_state(board, orientation, clocks):
+def game_state(board, clocks):
     # board: a snapshot, clocks: {"white": seconds, "black": seconds, "running": bool, "at": time} or None
     return {
         "fen": board.fen(),
-        "orientation": chess.COLOR_NAMES[orientation],
         "turn": chess.COLOR_NAMES[board.turn],
         "last_move": board.peek().uci() if board.move_stack else None,
         "moves": board.root().variation_san(board.move_stack),  # "1. e4 e5 2. Nf3"
         "clocks": clocks,
+    }
+
+
+def sides_state(sides):
+    return {
+        "human": chess.COLOR_NAMES[sides.human] if sides.human is not None else None,
+        "score": round(sides.score, 1),
+        "threshold": config.SIDES_THRESHOLD,
+        "brightening": sides.brightening,
     }
 
 
@@ -77,7 +87,9 @@ class Dashboard:
 
     def __init__(self, board=None, top_camera=None, vision=None, wrist_camera=None, game=None, port=config.DASHBOARD_PORT):
         # board: a GameBoard, game: the Lichess client (for the clocks)
-        if not config.CALIBRATION_PREVIEW.exists():
+        self.calibration = load_calibration()
+        self.calibration_frame = cv2.imread(str(config.CALIBRATION_FRAME))
+        if self.calibration_frame is None:
             raise FileNotFoundError("No board calibration, run: python -m chessbot.vision.calibration.calibrate")
         self.board = board
         self.top_camera = top_camera
@@ -93,7 +105,7 @@ class Dashboard:
         self.app.add_url_rule("/", view_func=lambda: self.app.send_static_file("index.html"))
         self.app.add_url_rule("/state", view_func=self.get_state)
         self.app.add_url_rule("/feed/<name>", view_func=self.feed)
-        self.app.add_url_rule("/calibration.png", view_func=self.calibration)
+        self.app.add_url_rule("/calibration.png", view_func=self.calibration_image)
 
     def start(self):
         # The server runs in a background thread
@@ -101,28 +113,41 @@ class Dashboard:
         thread.start()
         log.info("Dashboard on http://localhost:%d, from other devices http://%s.local:%d", self.port, socket.gethostname(), self.port)
 
+    def human_side(self):
+        # The color on the human's side, as the vision read it: every board is shown from there
+        return self.vision.human_side if self.vision is not None else chess.WHITE
+
     def feeds(self):
         # {feed name: (camera, function that turns its frame into the image to show, or None)}
         feeds = {}
         if self.top_camera is not None:
             feeds["board"] = (self.top_camera, None)
-            if self.vision is not None:
-                feeds["top-down"] = (self.top_camera, lambda frame: draw_squares(*self.vision.to_wide_top_down(frame)))
+            feeds["top-down"] = (self.top_camera, lambda frame: draw_squares(*warp_wide(frame, self.calibration.H), bottom=self.human_side()))
         if self.wrist_camera is not None:
             feeds["wrist"] = (self.wrist_camera, None)
         return feeds
 
-    def calibration(self):
-        # The top-down view saved by the calibration, with the squares drawn on it
-        return send_file(config.CALIBRATION_PREVIEW.resolve(), max_age=0)
+    def calibration_image(self):
+        # The empty board saved by the calibration, seen from above, with the squares named as seen from ?bottom=white or black
+        bottom = chess.BLACK if request.args.get("bottom") == "black" else chess.WHITE
+        image = draw_squares(warp(self.calibration_frame, self.calibration.H), bottom=bottom)
+        ok, png = cv2.imencode(".png", image)
+        return Response(png.tobytes(), mimetype="image/png")
 
     def get_state(self):
         logs_after = request.args.get("logs_after", -1, type=int)
-        state = {"status": self.status, "feeds": list(self.feeds()), "now": time.time(), "logs": self.logs.after(logs_after)}
+        state = {
+            "status": self.status,
+            "orientation": chess.COLOR_NAMES[self.human_side()],  # the color at the bottom of every board
+            "feeds": list(self.feeds()),
+            "now": time.time(),
+            "logs": self.logs.after(logs_after),
+        }
         if self.board is not None:
-            orientation = self.game.color if self.game is not None and self.game.color is not None else chess.WHITE  # our color at the bottom
             clocks = self.game.clocks if self.game is not None else None
-            state["game"] = game_state(self.board.snapshot(), orientation, clocks)
+            state["game"] = game_state(self.board.snapshot(), clocks)
+        if self.vision is not None and self.vision.sides is not None:
+            state["sides"] = sides_state(self.vision.sides)
         if self.vision is not None and self.vision.last is not None:
             state["vision"] = vision_state(self.vision.last)
         return jsonify(state)

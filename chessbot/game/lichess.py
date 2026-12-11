@@ -1,5 +1,9 @@
 """
-Lichess client for the Board API: seeks a game, follows it in the background, sends our moves.
+Lichess client for the Board API: starts a game with the color we have on our side of the board,
+follows it in the background, sends our moves.
+
+Lichess keeps the colors of each account balanced: after a few more games against random opponents with one
+color than with the other, a seek for that color is refused, with a message that tells which color to play.
 
 Needs a token with the board:play and bot:play scopes, in config.py or in the LICHESS_TOKEN environment variable.
 """
@@ -46,6 +50,8 @@ class Lichess:
         self.computer_level = computer_level if opponent == "computer" else None  # None: a human opponent
         self.game_id = None
         self.color = None  # our color, once the game starts
+        self.started = {}  # {game id: our color} of the games the event stream announced
+        self.events = threading.Condition()  # notified every time a game is announced
 
         # The game as Lichess last sent it, kept up to date by the background thread
         self.moves = []  # all the moves of the game, as chess.Move
@@ -53,30 +59,82 @@ class Lichess:
         self.ended = False  # the game ended on Lichess
         self.clocks = None  # for the dashboard: {"white": seconds, "black": seconds, "running": bool, "at": time received}
         self.changed = threading.Condition()  # notified every time Lichess sends something new
+        threading.Thread(target=self.read_events, daemon=True).start()
 
-    def start_game(self):
+    def read_events(self):
+        # Background thread: the games of the account. On connection Lichess announces the games in progress, then every new one
+        while True:
+            try:
+                for event in self.client.board.stream_incoming_events():
+                    if event["type"] == "gameStart":
+                        with self.events:
+                            self.started[event["game"]["gameId"]] = chess.WHITE if event["game"]["color"] == "white" else chess.BLACK
+                            self.events.notify_all()
+            except Exception as error:
+                log.warning("Lichess event stream lost (%s), reconnecting", error)
+            time.sleep(5)
+
+    def known_games(self):
+        # The games announced so far and those in progress, which the event stream may not have announced yet
+        ongoing = {game["gameId"] for game in self.client.games.get_ongoing(count=50)}
+        with self.events:
+            return self.started.keys() | ongoing
+
+    def wait_for_new_game(self, known, timeout=None):
+        # The id of the first game announced that is not in known, None if none comes within timeout seconds
+        with self.events:
+            self.events.wait_for(lambda: self.started.keys() - known, timeout)
+            new = self.started.keys() - known
+            return new.pop() if new else None
+
+    def start_game(self, color):
         """
-        Start a game, return our color once it starts.
-        Against a human seek an opponent: the seek request blocks until someone accepts, so it runs in the background while we wait for the gameStart event. Against the computer the challenge starts the game right away, with a random color, and it is not rated
+        Start a game where we play color, return False if Lichess refuses it (the reason is logged).
+        Against the computer the challenge starts the game right away, and it is not rated. Against a human
+        the seek blocks until someone accepts it, and is made again when it expires
         """
-        self.moves, self.status, self.ended, self.clocks, self.color = [], None, False, None, None
+        self.moves, self.status, self.ended, self.clocks, self.color, self.game_id = [], None, False, None, None, None
+        known = self.known_games()
         if self.computer_level is None:
-            log.info("Looking for an opponent...")
-            seek = threading.Thread(target=self.client.board.seek, args=(self.minutes, self.increment), kwargs={"rated": self.rated}, daemon=True)
-            seek.start()
+            log.info("Looking for an opponent, playing %s...", chess.COLOR_NAMES[color])
+            game_id = None
+            while game_id is None:
+                try:
+                    self.client.board.seek(self.minutes, self.increment, rated=self.rated, color=chess.COLOR_NAMES[color])
+                except berserk.exceptions.ResponseError as error:
+                    if error.status_code != 400:
+                        raise
+                    reason = error.cause.get("error") if isinstance(error.cause, dict) else None
+                    log.warning("Lichess refused the game: %s", reason or error.message)
+                    return False
+                game_id = self.wait_for_new_game(known, timeout=10)  # None: the seek expired
         else:
-            log.info("Challenging the computer, level %d", self.computer_level)
-            self.client.challenges.create_ai(level=self.computer_level, clock_limit=self.minutes * 60, clock_increment=self.increment)
+            log.info("Challenging the computer, level %d, playing %s", self.computer_level, chess.COLOR_NAMES[color])
+            self.client.challenges.create_ai(
+                level=self.computer_level, clock_limit=self.minutes * 60, clock_increment=self.increment, color=chess.COLOR_NAMES[color]
+            )
+            game_id = self.wait_for_new_game(known)
 
-        for event in self.client.board.stream_incoming_events():
-            if event["type"] == "gameStart":
-                self.game_id = event["game"]["gameId"]
-                self.color = chess.WHITE if event["game"]["color"] == "white" else chess.BLACK
-                break
-
+        if self.started[game_id] != color:
+            raise RuntimeError(f"Lichess started https://lichess.org/{game_id} with us as {chess.COLOR_NAMES[self.started[game_id]]}, not {chess.COLOR_NAMES[color]}")
+        self.game_id, self.color = game_id, color
         threading.Thread(target=self.read_game, daemon=True).start()
         log.info("Game started: https://lichess.org/%s, we play %s", self.game_id, chess.COLOR_NAMES[self.color])
-        return self.color
+        return True
+
+    def abandon(self):
+        # End the game in progress, if any: aborted while it still can be, resigned otherwise
+        if self.game_id is None or self.ended:
+            return
+        try:
+            try:
+                self.client.board.abort_game(self.game_id)
+                log.info("Game aborted")
+            except berserk.exceptions.ResponseError:
+                self.client.board.resign_game(self.game_id)
+                log.info("Game resigned")
+        except Exception:
+            log.exception("Could not abandon the game, end it on https://lichess.org/%s", self.game_id)
 
     def read_game(self):
         # Background thread: keeps moves, status and clocks as Lichess sends them

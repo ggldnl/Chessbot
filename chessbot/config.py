@@ -49,6 +49,12 @@ REPORT_SECONDS = 5  # a wrong board is reported if it stays settled this long
 # resting on a piece can look like a move
 MAX_EXTRA_CHANGES = 0
 
+# Sides
+
+# Gray levels (0-255) by which the human's half of the board must turn brighter (white pieces) or darker
+# (black pieces) than the robot's half, compared with the empty board, for the colors to be told apart
+SIDES_THRESHOLD = 5
+
 # Piece recognition
 
 # Height of the king (the tallest piece) divided by the side of a square: measure your set. The recognizer

@@ -1,6 +1,7 @@
 """
 Plays Lichess games on a physical board.
 
+The game is played with the color set up on our side of the board, as the camera sees it.
 - Our turn: the camera watches the board until we play a legal move, which is sent to Lichess
 - Opponent's turn: their move comes from Lichess, the robot plays it on the board
 
@@ -40,10 +41,14 @@ def game_loop(board, lichess, vision, manipulator, dashboard):
 
     input("Press the button to look for a game...")
     board.reset()
-    dashboard.status = "Looking for an opponent..."
+    dashboard.status = "Set up the pieces: the color on your side is the one you play"
+    my_color = vision.wait_for_my_color()
 
-    my_color = lichess.start_game()
-    vision.start(human_side=my_color)
+    dashboard.status = "Looking for an opponent..."
+    if not lichess.start_game(my_color):
+        dashboard.status = "Lichess refused the game, see the logs. Press the button to try again"
+        return
+    vision.start()
 
     while not lichess.game_over():
 
@@ -90,7 +95,7 @@ def main():
         computer_level=config.COMPUTER_LEVEL,
     )
 
-    # Vision = detection (has something changed on the board) + recognition (which piece is on each square)
+    # Vision = sides (which color is on our side) + detection (has something changed on the board) + recognition (which piece is on each square)
     top_camera = Camera(config.TOP_CAMERA_INDEX, config.TOP_CAMERA_ROTATION)
     vision = Vision(board, top_camera)
 
@@ -111,7 +116,8 @@ def main():
     except Exception:
         log.exception("Unexpected error")
     finally:
-        cameras = [top_camera] + [wrist_camera] if wrist_camera else []
+        lichess.abandon()  # a game left running would be lost on time
+        cameras = [top_camera] + ([wrist_camera] if wrist_camera else [])
         log.info(f"Releasing camera(s): {[c.index for c in cameras]}...")
         for c in cameras:
             c.close()

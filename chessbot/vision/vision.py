@@ -1,7 +1,11 @@
 """
-Watches the board with the top camera and tells when a move has been played.
+Watches the board with the top camera: tells which color stands on the human's side before a game, and
+when a move has been played during it.
 
-Each step() looks at one frame:
+Before the game the sides reader tells which color the pieces on the human's side are: the game is
+played with that color, and from then on the squares are named as the game names them.
+
+Each step() of the game looks at one frame:
 1. detection between consecutive frames tells if something is moving (a hand, a piece, the arm)
 2. when nothing has moved for SETTLE_SECONDS the board is settled: the frame is compared with
    the reference frame (detection) and the pieces are recognized (recognition)
@@ -11,12 +15,13 @@ The reference is the last settled frame that showed the board as expected, so it
 A piece held in the hand, a hand resting on the board, pieces swapped by mistake: none of them
 is a legal move, so no move is returned and the squares that look wrong are reported.
 
-The game loop uses two methods:
+The game loop uses three methods:
+- wait_for_my_color(): before the game, returns the color on the human's side once the board is set up
 - wait_for_move(): our turn, returns the move we play on the board
 - wait_for_robot_move(): the robot's move is on the game board, watch until the physical board shows it too
 
 The game board is only read here: the game loop pushes the moves.
-The last result stays in `last`, for the dashboard.
+The last results stay in `sides` and `last`, for the dashboard.
 """
 
 import logging
@@ -27,12 +32,13 @@ import chess
 import cv2
 
 from chessbot import config
-from chessbot.vision.board import ROT180, warp, warp_wide
+from chessbot.vision.board import warp
 from chessbot.vision.calibration.camera_model import load_calibration
 from chessbot.vision.detection.changes import is_moving, square_changes
 from chessbot.vision.matcher import match_move, touched_squares
 from chessbot.vision.recognition.dataset import label_of, square_images
 from chessbot.vision.recognition.model import PieceRecognizer
+from chessbot.vision.sides.sides import SideReader
 
 log = logging.getLogger(__name__)
 
@@ -40,7 +46,7 @@ log = logging.getLogger(__name__)
 @dataclass
 class Result:
     frame: object = None  # the camera image
-    top_down: object = None  # its top-down view, the human's side at the bottom
+    top_down: object = None  # its top-down view, seen from the white side
     settled: bool = False
     settled_for: float = 0  # seconds since the board settled
     changes: dict = field(default_factory=dict)  # {square: difference from the reference frame}
@@ -62,9 +68,11 @@ class Vision:
         self.camera = camera
         self.recognizer = PieceRecognizer(model_file)
         self.calibration = load_calibration()
-        self.human_side = chess.WHITE  # the color sitting on the human's side of the board, set by start()
+        self.side_reader = SideReader(self.calibration)
+        self.human_side = chess.WHITE  # the color on the human's side of the board, set by wait_for_my_color()
+        self.sides = None  # the last read of the sides
         self.reference = None  # the last settled frame that showed the board as expected
-        self.previous = None  # the frame before, to tell if something is moving
+        self.previous = None  # the top-down view before, to tell if something is moving
         self.last_motion = time.time()
         self.next_step = 0  # time of the next step, to look at VISION_FPS
         self.reported = None  # the wrong squares last reported, to report each problem once
@@ -72,27 +80,53 @@ class Vision:
         self.last = None  # the last result
 
     def to_top_down(self, frame):
-        # The top-down view of a camera image, the human's side at the bottom
+        # The top-down view of a camera image seen from the white side, where board.py finds the squares of the game
         top_down = warp(frame, self.calibration.H)
-        if self.human_side == chess.BLACK:  # the calibration is made from the white side
+        if self.human_side == chess.BLACK:  # the calibration names the squares as if white were on the human's side
             top_down = cv2.rotate(top_down, cv2.ROTATE_180)
         return top_down
-
-    def to_wide_top_down(self, frame):
-        # The top-down view widened to the aspect ratio of the camera image, the human's side at the bottom, and how far right the board is in it
-        H = self.calibration.H if self.human_side == chess.WHITE else ROT180 @ self.calibration.H
-        return warp_wide(frame, H)
 
     def square_images(self, frame):
         # The recognizer's image of every square, named after the squares of the game
         images = square_images(frame, self.calibration)
-        if self.human_side == chess.BLACK:  # the calibration is made from the white side: a1 is where h8 is
+        if self.human_side == chess.BLACK:  # the calibration names the squares as if white were on the human's side: a1 is where h8 is
             images = {63 - sq: image for sq, image in images.items()}
         return images
 
-    def start(self, human_side=chess.WHITE):
-        # Start watching: the current frame is the reference, it must show the game board
-        self.human_side = human_side
+    def look(self):
+        # The next frame, at VISION_FPS, its top-down view and for how long the board has been settled (negative: not yet)
+        time.sleep(max(0, self.next_step - time.time()))
+        self.next_step = time.time() + 1 / config.VISION_FPS
+
+        frame = self.camera.grab()
+        top_down = self.to_top_down(frame)
+        if self.previous is None or is_moving(self.previous, top_down):
+            self.last_motion = time.time()
+        self.previous = top_down
+        return frame, top_down, time.time() - self.last_motion - config.SETTLE_SECONDS
+
+    def wait_for_my_color(self):
+        """
+        Before a game: watch until the board is settled and the pieces on its two sides tell the colors apart.
+        Returns the color on the human's side: the game is seen from there until the next call
+        """
+        reported = False
+        while True:
+            frame, _, settled_for = self.look()
+            if settled_for < 0:
+                continue
+            self.sides = self.side_reader.read(frame)
+            if self.sides.human is not None:
+                self.human_side = self.sides.human
+                self.previous = None  # the top-down view turns with the human's side
+                log.info("%s on your side", chess.COLOR_NAMES[self.human_side].capitalize())
+                return self.human_side
+            if settled_for > config.REPORT_SECONDS and not reported:
+                log.warning("Cannot tell the colors apart: set up the pieces for a new game, white on one side and black on the other")
+                reported = True
+
+    def start(self):
+        # Start watching the game: the current frame is the reference, it must show the game board
         self.reference = self.to_top_down(self.camera.grab())
         self.previous = self.reference
         self.last_motion = time.time()
@@ -108,17 +142,8 @@ class Vision:
         One frame. The game board must show the position the reference frame shows, plus the moves
         played but not seen yet (the robot's). already_changed: the squares of those moves, they must have changed
         """
-        time.sleep(max(0, self.next_step - time.time()))
-        self.next_step = time.time() + 1 / config.VISION_FPS
-
-        frame = self.camera.grab()
-        top_down = self.to_top_down(frame)
-        if is_moving(self.previous, top_down):
-            self.last_motion = time.time()
-        self.previous = top_down
-
+        frame, top_down, settled_for = self.look()
         result = Result(frame=frame, top_down=top_down, changes=square_changes(self.reference, top_down))
-        settled_for = time.time() - self.last_motion - config.SETTLE_SECONDS
         if settled_for >= 0:
             result.settled, result.settled_for = True, settled_for
             result.probs = self.recognizer.predict(self.square_images(frame))

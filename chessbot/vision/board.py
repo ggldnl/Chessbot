@@ -49,16 +49,18 @@ def warp_wide(image, H):
     return cv2.warpPerspective(image, T @ H, (width, BOARD_PX)), shift
 
 
-def draw_squares(top_down, shift=0):
+def draw_squares(top_down, shift=0, bottom=chess.WHITE):
     """
-    Grid and square names on a copy of the top-down view, with the board shift pixels to the right as
-    warp_wide() gives it
+    Grid and square names on a copy of the top-down view of the calibration (the human's side at the bottom),
+    with the board shift pixels to the right as warp_wide() gives it.
+    bottom: the color on the human's side, the names are those of the game played from there
     """
 
     out = top_down.copy()
     for square in chess.SQUARES:
         x, y = square_origin(square)
         x += shift
+        name = chess.square_name(square if bottom == chess.WHITE else 63 - square)  # with black at the bottom, a1 is where h8 is
         cv2.rectangle(out, (x, y), (x + SQUARE_PX, y + SQUARE_PX), (0, 0, 255), 1)
-        cv2.putText(out, chess.square_name(square), (x + 4, y + 18), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 1)
+        cv2.putText(out, name, (x + 4, y + 18), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 1)
     return out

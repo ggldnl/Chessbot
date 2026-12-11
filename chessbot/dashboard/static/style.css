@@ -80,9 +80,9 @@ h2 {
 
 figure { margin: 0; }
 figcaption { margin-top: 6px; font-size: 12px; color: var(--muted); }
-.board.small + figcaption { max-width: 240px; }
+.board.small + figcaption { max-width: 220px; }
 
-.vision-boards { display: flex; flex-wrap: wrap; gap: 14px 24px; }
+.vision-boards { display: flex; flex-wrap: wrap; gap: 14px 18px; }
 
 .pill {
   padding: 2px 10px;
@@ -109,7 +109,7 @@ figcaption { margin-top: 6px; font-size: 12px; color: var(--muted); }
   border-radius: 6px;
   overflow: hidden;
 }
-.board.small { --size: 240px; }
+.board.small { --size: 220px; }
 .board.calibration { display: block; object-fit: fill; }
 .board.off { opacity: 0.4; filter: blur(1.5px); }
 .board.stale .piece, .board.stale .value { opacity: 0.4 !important; }
@@ -130,6 +130,27 @@ figcaption { margin-top: 6px; font-size: 12px; color: var(--muted); }
 .piece.black { color: #161b22; text-shadow: 0 0 1px rgba(255, 255, 255, 0.6), 0 1px 2px rgba(0, 0, 0, 0.4); }
 
 .heat { position: absolute; inset: 0; background: var(--accent); }
+
+/* Sides: each square tinted by how much brighter (white) or darker (black) it is than the empty board */
+.board.sides { position: relative; }
+.tint { position: absolute; inset: 0; }
+.side-label {
+  position: absolute;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  background: var(--panel-2);
+  color: var(--muted);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
+}
+.side-label.top { top: 25%; }
+.side-label.bottom { top: 75%; }
+.side-label.white { background: #fff; color: #161b22; }
+.side-label.black { background: #161b22; color: #fff; }
 
 .value {
   position: absolute;

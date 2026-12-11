@@ -1,10 +1,12 @@
-// Polls /state a few times per second and draws the game, the vision data and the camera feeds
+// Polls /state a few times per second and draws the game, the vision data and the camera feeds.
+// Every board is drawn from the human's side: orientation is the color the vision read there
 
 const FILES = "abcdefgh";
 const GLYPHS = { k: "♚", q: "♛", r: "♜", b: "♝", n: "♞", p: "♟" };
 const PIECE_LETTERS = { pawn: "p", knight: "n", bishop: "b", rook: "r", queen: "q", king: "k" };
 const FEEDS = ["board", "top-down", "wrist"];
 const MAX_LOG_LINES = 500;  // as DASHBOARD_LOG_LINES in config.py
+const FULL_TINT = 50;  // gray levels of change from the empty board that tint a square of the sides board fully
 
 let lastProbs = null;  // recognition is only computed when the board is settled: keep the last one
 let lastLogId = -1;  // the server sends only the log lines after this one
@@ -57,7 +59,7 @@ function formatTime(seconds) {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
-function drawClock(element, game, color, now) {
+function drawClock(element, game, color, mine, now) {
   if (!game.clocks) {
     element.innerHTML = "";
     return;
@@ -65,23 +67,52 @@ function drawClock(element, game, color, now) {
   const running = game.clocks.running && game.turn === color;
   let seconds = game.clocks[color];
   if (running) seconds -= now - game.clocks.at;
-  const who = color === game.orientation ? "You" : "Opponent";
+  const who = mine ? "You" : "Opponent";
   element.innerHTML = `<span>${who} (${color})</span><span class="time">${formatTime(seconds)}</span>`;
   element.classList.toggle("active", running);
 }
 
-function drawGame(game, now) {
+function drawGame(game, orientation, now) {
   const pieces = parseFen(game.fen);
   const lastMove = game.last_move ? [game.last_move.slice(0, 2), game.last_move.slice(2, 4)] : [];
-  drawBoard($("game-board"), game.orientation, (square, div) => {
+  drawBoard($("game-board"), orientation, (square, div) => {
     if (lastMove.includes(square)) div.classList.add("last");
     if (pieces[square]) div.innerHTML += pieceHtml(pieces[square]);
   }, true);
 
-  const opponent = game.orientation === "white" ? "black" : "white";
-  drawClock($("clock-top"), game, opponent, now);
-  drawClock($("clock-bottom"), game, game.orientation, now);
+  const opponent = orientation === "white" ? "black" : "white";
+  drawClock($("clock-top"), game, opponent, false, now);
+  drawClock($("clock-bottom"), game, orientation, true, now);
   $("moves").textContent = game.moves;
+}
+
+function drawCalibration(orientation) {
+  // The image is made on the robot with the squares named as seen from orientation: asked again only when it changes
+  const src = `calibration.png?bottom=${orientation}`;
+  if ($("calibration").getAttribute("src") !== src) $("calibration").src = src;
+}
+
+function drawSides(sides) {
+  // sides.brightening is laid out as seen from the human's side, which has a dark square bottom left like a board seen from white
+  const board = $("sides-board");
+  board.classList.toggle("off", !sides);
+  drawBoard(board, "white", (square, div) => {
+    if (!sides) return;
+    const value = sides.brightening[8 - Number(square[1])][FILES.indexOf(square[0])];
+    const tint = Math.min(Math.abs(value) / FULL_TINT, 1) * 0.85;
+    div.innerHTML += `<span class="tint" style="background:${value > 0 ? "#fff" : "#000"};opacity:${tint}"></span>`;
+  });
+  if (!sides) {
+    $("sides-caption").textContent = "Sides: read when a game is started";
+    return;
+  }
+
+  const robot = sides.human === "white" ? "black" : sides.human === "black" ? "white" : null;
+  board.innerHTML +=
+    `<span class="side-label top ${robot || ""}">Robot: ${robot || "?"}</span>` +
+    `<span class="side-label bottom ${sides.human || ""}">You: ${sides.human || "?"}</span>`;
+  $("sides-caption").textContent =
+    `Sides: change from the empty board, your half ${sides.score >= 0 ? "brighter" : "darker"} by ${Math.abs(sides.score)} (needs ${sides.threshold})`;
 }
 
 function drawVisionState(vision) {
@@ -164,9 +195,11 @@ async function poll() {
   try {
     const state = await (await fetch(`/state?logs_after=${lastLogId}`)).json();
     $("status").classList.remove("lost");
-    const orientation = state.game ? state.game.orientation : "white";
+    const orientation = state.orientation;
     $("status").textContent = state.status || "Waiting for a game";
-    if (state.game) drawGame(state.game, state.now);
+    drawCalibration(orientation);
+    drawSides(state.sides);
+    if (state.game) drawGame(state.game, orientation, state.now);
     if (state.vision) {
       drawVisionState(state.vision);
       drawChanges(state.vision, orientation);
@@ -183,6 +216,7 @@ async function poll() {
 // Empty boards until the first data arrives
 const empty = { changes: {}, wrong: [], threshold: 1, probs: null, settled: true };
 drawBoard($("game-board"), "white", () => {}, true);
+drawSides(null);
 drawChanges(empty, "white");
 drawRecognition(empty, "white");
 

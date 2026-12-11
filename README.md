@@ -66,7 +66,9 @@ The user should be able to start a game just by pressing a button, with everythi
 
 Random opponents can only be found for Rapid, Classical and Correspondence games (Blitz is allowed only for direct challenges), which is fine since the robot is not fast anyway. Games are on your account so you can keep track of the stats.
 
-Instead of a human, the opponent can be the Lichess computer (Stockfish, from level 1 to 8): set `OPPONENT = "computer"` and `COMPUTER_LEVEL` in `chessbot/config.py`. These games start right away, with a random color, and are never rated.
+Instead of a human, the opponent can be the Lichess computer (Stockfish, from level 1 to 8): set `OPPONENT = "computer"` and `COMPUTER_LEVEL` in `chessbot/config.py`. These games start right away and are never rated.
+
+Every game is played with the color set up on our side of the board, as the vision reads it (see below): the Board API lets us choose the color both against the computer and when seeking an opponent. Lichess keeps the colors of each account balanced, though: after a few more games against random opponents with one color than with the other, a seek for that color is refused, with a message telling which color to play. The message is logged: set up the board the other way round and start again. A seek for a given color also stays out of Lichess' quick pairing, so finding an opponent can take a little longer.
 
 ### Board vision
 
@@ -85,7 +87,7 @@ The robot's moves are checked the same way: their squares must change and the pi
 
 Both methods are always used, since each covers what the other misses: detection cannot tell pieces apart (two pieces of the same color swapped, the piece chosen for a promotion), while recognition cannot tell when a hand is still moving, and a single misread square could look like a move. So the game and the testbench need a trained model.
 
-The checkerboard is symmetric, so the calibration cannot tell the white side from the black side by itself: it's set once, with the white pieces on our side. When we play black, the board is simply rotated by 180 degrees.
+The checkerboard is symmetric, so the calibration cannot tell the white side from the black side by itself: it names the squares as if white were on our side. Before each game a third method, **sides**, reads which color is really there. Compared with the empty board saved by the calibration, a white piece makes the board brighter where it stands on a dark square, and a black piece makes it darker where it stands on a light one. Each half of the board has as many light squares as dark ones, so the half that turned brighter holds the white pieces. Comparing the two halves with each other keeps out the light of the room and the exposure of the camera. The game is started with the color on our side, and from then on the squares are named as in the game: with black on our side, h8 is where the calibration has a1.
 
 ## 🚀 Getting started
 
@@ -100,6 +102,7 @@ The checkerboard is symmetric, so the calibration cannot tell the white side fro
 | `chessbot/game/` | `board.py`, the game board shared by every block, `lichess.py`, the Lichess client, and `chesscom_follow.py`, the chess.com prototype |
 | `chessbot/vision/` | `vision.py`, which watches the board and waits for moves, the camera, board geometry, the matcher |
 | `chessbot/vision/calibration/` | Finds the board in the camera image: the calibration script, the homography and the camera model |
+| `chessbot/vision/sides/` | Sides: which color is on our side of the board, read before each game |
 | `chessbot/vision/detection/` | Change detection |
 | `chessbot/vision/recognition/` | Piece recognition: the upright image of each square, dataset collection, training and the recognizer |
 | `chessbot/notebooks/` | Preliminary studies behind the design choices |
@@ -141,7 +144,7 @@ The calibration also prints the camera model: the focal length with the field of
 
 ### Dashboard
 
-The dashboard starts together with the game and with every vision tool below: open `http://<pi address>:8000` from a browser on the same network. It shows the board as python-chess sees it (the single source of truth), the clocks, the changes and the recognized pieces with their confidence, the camera feeds and, in the future, the wrist camera.
+The dashboard starts together with the game and with every vision tool below: open `http://<pi address>:8000` from a browser on the same network. It shows the board as python-chess sees it (the single source of truth), the clocks, the colors read on the two sides of the board, the changes and the recognized pieces with their confidence, the camera feeds and, in the future, the wrist camera. Every board is shown from our side, with the squares named after the color we play.
 
 ### Piece recognition
 
@@ -189,7 +192,7 @@ python -m chessbot.main
 
 > Note: if you paste the token in `config.py`, do not commit it: anyone with the token can play on your account.
 
-Press Enter in the terminal to look for an opponent. The robot's moves are printed: until the arm is connected, play them by hand on the board.
+Set up the pieces with the color you want to play on your side and press Enter in the terminal: as soon as the camera tells the colors apart, a game with that color is started. The robot's moves are printed: until the arm is connected, play them by hand on the board.
 
 > Note: the robot moves on our time, since the opponent's move has already been made online. Prefer long time controls with a generous increment.
 
