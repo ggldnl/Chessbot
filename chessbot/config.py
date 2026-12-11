@@ -19,10 +19,10 @@ COMPUTER_LEVEL = 3  # 1 (weakest) to 8 (strongest), only used against the comput
 
 # Cameras
 
-TOP_CAMERA_INDEX = 2  # /dev/videoN, the camera above the board
+TOP_CAMERA_INDEX = 4  # /dev/videoN, the camera above the board
 TOP_CAMERA_ROTATION = 0  # degrees clockwise (0, 90, 180 or 270) that turn its image upright
 
-WRIST_CAMERA_INDEX = None  # the camera in the gripper, None while it is not connected
+WRIST_CAMERA_INDEX = 3  # the camera in the gripper, None while it is not connected
 WRIST_CAMERA_ROTATION = 180  # degrees clockwise (0, 90, 180 or 270) that turn its image upright
 
 CAMERA_WIDTH = 1280  # ignored if the camera does not support it

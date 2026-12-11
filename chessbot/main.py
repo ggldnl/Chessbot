@@ -103,8 +103,15 @@ def main():
     dashboard.start()
     dashboard.status = "Press the button to look for a game"
 
-    while True:
-        game_loop(board, lichess, vision, manipulator, dashboard)
+    try:
+        while True:
+            game_loop(board, lichess, vision, manipulator, dashboard)
+    except Exception as e:
+        pass
+    finally:
+        top_camera.close()
+        if wrist_camera:
+            wrist_camera.close()
 
 
 if __name__ == "__main__":
