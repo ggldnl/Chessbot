@@ -106,12 +106,16 @@ def main():
     try:
         while True:
             game_loop(board, lichess, vision, manipulator, dashboard)
-    except Exception as e:
-        pass
+    except KeyboardInterrupt:
+        log.info("Interrupted by user")
+    except Exception:
+        log.exception("Unexpected error")
     finally:
-        top_camera.close()
-        if wrist_camera:
-            wrist_camera.close()
+        cameras = [top_camera] + [wrist_camera] if wrist_camera else []
+        log.info(f"Releasing camera(s): {[c.index for c in cameras]}...")
+        for c in cameras:
+            c.close()
+        log.info("Camera(s) released")
 
 
 if __name__ == "__main__":
