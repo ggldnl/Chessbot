@@ -66,7 +66,7 @@ def main():
         board = GameBoard(args.fen)
         if color is not None:
             remove_color(board, not color)
-    camera = Camera(config.TOP_CAMERA_INDEX)
+    camera = Camera(config.TOP_CAMERA_INDEX, config.TOP_CAMERA_ROTATION)
     calibration = load_calibration()
     dashboard = Dashboard(board, top_camera=camera)
     dashboard.start()

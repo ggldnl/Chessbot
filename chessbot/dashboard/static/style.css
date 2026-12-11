@@ -34,13 +34,14 @@ header {
 .status { color: var(--muted); }
 .status.lost { color: var(--bad); }
 
-/* Landscape: the game on the left, vision and cameras stacked on the right */
+/* Landscape: the game on the left, vision, cameras and logs stacked on the right */
 main {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   grid-template-areas:
     "game vision"
-    "game cameras";
+    "game cameras"
+    "game logs";
   gap: 20px;
   padding: 20px 24px;
   align-items: start;
@@ -48,12 +49,13 @@ main {
 .game { grid-area: game; }
 .vision { grid-area: vision; }
 .cameras { grid-area: cameras; }
+.logs { grid-area: logs; }
 
 /* Portrait or narrow screens: one card under the other */
 @media (orientation: portrait), (max-width: 1060px) {
   main {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "game" "vision" "cameras";
+    grid-template-areas: "game" "vision" "cameras" "logs";
   }
 }
 
@@ -205,3 +207,20 @@ figcaption { margin-top: 6px; font-size: 12px; color: var(--muted); }
   color: var(--muted);
   font-size: 13px;
 }
+
+/* Logs */
+
+.log-lines {
+  height: 260px;
+  overflow-y: auto;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--bg);
+  font-family: ui-monospace, "SFMono-Regular", Menlo, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.log-line { white-space: pre-wrap; overflow-wrap: anywhere; }
+.log-line.WARNING { color: var(--accent); }
+.log-line.ERROR, .log-line.CRITICAL { color: var(--bad); }

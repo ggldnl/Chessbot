@@ -1,15 +1,18 @@
 """
-Web dashboard showing the game, what the vision sees and the camera feeds.
+Web dashboard showing the game, what the vision sees, the camera feeds and the logs.
 
 It holds a reference to every block and reads from them on its own, in the Flask server thread:
 the rest of the program never has to feed it, and the camera feeds stay live whatever the game loop
 is doing. The only thing pushed to it is the status line (dashboard.status = "...").
+The log lines of the whole program reach it through a logging handler.
 Every block is optional, so the vision tools can show only what they have.
 
-The page polls /state a few times per second and shows the feeds as MJPEG streams.
+The page polls /state a few times per second, asking only for the log lines it does not have yet,
+and shows the feeds as MJPEG streams.
 Open http://<pi address>:8000 from any browser on the same network.
 """
 
+import collections
 import logging
 import socket
 import threading
@@ -17,7 +20,7 @@ import time
 
 import chess
 import cv2
-from flask import Flask, Response, abort, jsonify, send_file
+from flask import Flask, Response, abort, jsonify, request, send_file
 
 from chessbot import config
 from chessbot.vision.board import draw_squares
@@ -48,6 +51,28 @@ def vision_state(result):
     }
 
 
+class LogLines(logging.Handler):
+    # Keeps the latest log lines of the whole program, each with an increasing id
+
+    def __init__(self, size=config.DASHBOARD_LOG_LINES):
+        super().__init__()
+        self.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s", datefmt="%H:%M:%S"))
+        self.lines = collections.deque(maxlen=size)
+        self.next_id = 0
+
+    def emit(self, record):
+        # Called with the handler's lock held
+        self.lines.append({"id": self.next_id, "level": record.levelname, "text": self.format(record)})
+        self.next_id += 1
+
+    def after(self, line_id):
+        # The lines newer than line_id. All of them if line_id is from before a restart of the program
+        with self.lock:
+            if line_id >= self.next_id:
+                line_id = -1
+            return [line for line in self.lines if line["id"] > line_id]
+
+
 class Dashboard:
 
     def __init__(self, board=None, top_camera=None, vision=None, wrist_camera=None, game=None, port=config.DASHBOARD_PORT):
@@ -61,6 +86,8 @@ class Dashboard:
         self.game = game
         self.port = port
         self.status = ""  # the line at the top of the page
+        self.logs = LogLines()
+        logging.getLogger().addHandler(self.logs)
 
         self.app = Flask(__name__, static_folder="static", static_url_path="")
         self.app.add_url_rule("/", view_func=lambda: self.app.send_static_file("index.html"))
@@ -90,9 +117,10 @@ class Dashboard:
         return send_file(config.CALIBRATION_PREVIEW.resolve(), max_age=0)
 
     def get_state(self):
-        state = {"status": self.status, "feeds": list(self.feeds()), "now": time.time()}
+        logs_after = request.args.get("logs_after", -1, type=int)
+        state = {"status": self.status, "feeds": list(self.feeds()), "now": time.time(), "logs": self.logs.after(logs_after)}
         if self.board is not None:
-            orientation = self.vision.human_side if self.vision is not None else chess.WHITE
+            orientation = self.game.color if self.game is not None and self.game.color is not None else chess.WHITE  # our color at the bottom
             clocks = self.game.clocks if self.game is not None else None
             state["game"] = game_state(self.board.snapshot(), orientation, clocks)
         if self.vision is not None and self.vision.last is not None:

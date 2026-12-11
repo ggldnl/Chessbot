@@ -39,7 +39,7 @@ def main():
     args = parser.parse_args()
 
     # Save camera frame
-    frame = Camera(config.TOP_CAMERA_INDEX).grab()
+    frame = Camera(config.TOP_CAMERA_INDEX, config.TOP_CAMERA_ROTATION).grab()
     cv2.imwrite(str(config.CALIBRATION_FRAME), frame)
 
     H = find_homography(frame)

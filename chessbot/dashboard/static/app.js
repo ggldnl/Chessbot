@@ -4,8 +4,10 @@ const FILES = "abcdefgh";
 const GLYPHS = { k: "♚", q: "♛", r: "♜", b: "♝", n: "♞", p: "♟" };
 const PIECE_LETTERS = { pawn: "p", knight: "n", bishop: "b", rook: "r", queen: "q", king: "k" };
 const FEEDS = ["board", "top-down", "wrist"];
+const MAX_LOG_LINES = 500;  // as DASHBOARD_LOG_LINES in config.py
 
 let lastProbs = null;  // recognition is only computed when the board is settled: keep the last one
+let lastLogId = -1;  // the server sends only the log lines after this one
 
 const $ = (id) => document.getElementById(id);
 
@@ -142,9 +144,25 @@ function drawFeeds(available) {
   }
 }
 
+function drawLogs(lines) {
+  if (!lines.length) return;
+  const panel = $("log-lines");
+  if (lines[0].id <= lastLogId) panel.innerHTML = "";  // the program restarted: its lines start over
+  const atBottom = panel.scrollHeight - panel.scrollTop - panel.clientHeight < 4;  // follow new lines unless scrolled up
+  for (const line of lines) {
+    const div = document.createElement("div");
+    div.className = `log-line ${line.level}`;
+    div.textContent = line.text;
+    panel.appendChild(div);
+  }
+  while (panel.childElementCount > MAX_LOG_LINES) panel.firstChild.remove();
+  lastLogId = lines[lines.length - 1].id;
+  if (atBottom) panel.scrollTop = panel.scrollHeight;
+}
+
 async function poll() {
   try {
-    const state = await (await fetch("/state")).json();
+    const state = await (await fetch(`/state?logs_after=${lastLogId}`)).json();
     $("status").classList.remove("lost");
     const orientation = state.game ? state.game.orientation : "white";
     $("status").textContent = state.status || "Waiting for a game";
@@ -155,6 +173,7 @@ async function poll() {
       drawRecognition(state.vision, orientation);
     }
     drawFeeds(state.feeds);
+    drawLogs(state.logs);
   } catch (error) {
     $("status").textContent = "Disconnected from the robot";
     $("status").classList.add("lost");

@@ -45,6 +45,7 @@ class Lichess:
         self.rated = rated
         self.computer_level = computer_level if opponent == "computer" else None  # None: a human opponent
         self.game_id = None
+        self.color = None  # our color, once the game starts
 
         # The game as Lichess last sent it, kept up to date by the background thread
         self.moves = []  # all the moves of the game, as chess.Move
@@ -58,7 +59,7 @@ class Lichess:
         Start a game, return our color once it starts.
         Against a human seek an opponent: the seek request blocks until someone accepts, so it runs in the background while we wait for the gameStart event. Against the computer the challenge starts the game right away, with a random color, and it is not rated
         """
-        self.moves, self.status, self.ended, self.clocks = [], None, False, None
+        self.moves, self.status, self.ended, self.clocks, self.color = [], None, False, None, None
         if self.computer_level is None:
             log.info("Looking for an opponent...")
             seek = threading.Thread(target=self.client.board.seek, args=(self.minutes, self.increment), kwargs={"rated": self.rated}, daemon=True)
@@ -70,12 +71,12 @@ class Lichess:
         for event in self.client.board.stream_incoming_events():
             if event["type"] == "gameStart":
                 self.game_id = event["game"]["gameId"]
-                color = chess.WHITE if event["game"]["color"] == "white" else chess.BLACK
+                self.color = chess.WHITE if event["game"]["color"] == "white" else chess.BLACK
                 break
 
         threading.Thread(target=self.read_game, daemon=True).start()
-        log.info("Game started: https://lichess.org/%s, we play %s", self.game_id, chess.COLOR_NAMES[color])
-        return color
+        log.info("Game started: https://lichess.org/%s, we play %s", self.game_id, chess.COLOR_NAMES[self.color])
+        return self.color
 
     def read_game(self):
         # Background thread: keeps moves, status and clocks as Lichess sends them

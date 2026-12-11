@@ -77,6 +77,7 @@ ARM_YAW = -90
 
 DASHBOARD_PORT = 8000
 DASHBOARD_FEED_FPS = 10  # camera feeds are sent at most at this rate
+DASHBOARD_LOG_LINES = 500  # the log panel keeps the latest lines
 
 # Logging
 
