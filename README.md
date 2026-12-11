@@ -108,6 +108,7 @@ The checkerboard is symmetric, so the calibration cannot tell the white side fro
 | `hardware/` | Physical parts |
 | `hardware/chessboard/` | Printable board generator |
 | `hardware/arm/` | Model of the arm (URDF and MJCF, with the meshes) |
+| `hardware/wrist_camera/` | Mount of the wrist camera, aimed at the grip point (OpenSCAD) |
 
 </div>
 

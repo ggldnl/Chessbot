@@ -27,7 +27,7 @@ import chess
 import cv2
 
 from chessbot import config
-from chessbot.vision.board import warp
+from chessbot.vision.board import ROT180, warp, warp_whole
 from chessbot.vision.calibration.camera_model import load_calibration
 from chessbot.vision.detection.changes import is_moving, square_changes
 from chessbot.vision.matcher import match_move, touched_squares
@@ -77,6 +77,11 @@ class Vision:
         if self.human_side == chess.BLACK:  # the calibration is made from the white side
             top_down = cv2.rotate(top_down, cv2.ROTATE_180)
         return top_down
+
+    def to_whole_top_down(self, frame):
+        # The whole camera image seen from above, the human's side at the bottom, and the matrix from top-down view coordinates to its pixels
+        H = self.calibration.H if self.human_side == chess.WHITE else ROT180 @ self.calibration.H
+        return warp_whole(frame, H)
 
     def square_images(self, frame):
         # The recognizer's image of every square, named after the squares of the game

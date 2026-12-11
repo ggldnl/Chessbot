@@ -80,7 +80,7 @@ class Dashboard:
         if self.top_camera is not None:
             feeds["board"] = (self.top_camera, None)
             if self.vision is not None:
-                feeds["top-down"] = (self.top_camera, lambda frame: draw_squares(self.vision.to_top_down(frame)))
+                feeds["top-down"] = (self.top_camera, lambda frame: draw_squares(*self.vision.to_whole_top_down(frame)))
         if self.wrist_camera is not None:
             feeds["wrist"] = (self.wrist_camera, None)
         return feeds

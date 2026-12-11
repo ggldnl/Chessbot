@@ -18,6 +18,9 @@ from chessbot import config
 
 log = logging.getLogger(__name__)
 
+# Clockwise rotations, in degrees, to the OpenCV flag that does them
+ROTATIONS = {0: None, 90: cv2.ROTATE_90_CLOCKWISE, 180: cv2.ROTATE_180, 270: cv2.ROTATE_90_COUNTERCLOCKWISE}
+
 
 class Camera:
     """
@@ -25,8 +28,9 @@ class Camera:
     and the latest one is always available
     """
 
-    def __init__(self, index, timeout=5):
+    def __init__(self, index, rotation=0, timeout=5):
         self.index = index
+        self.rotation = ROTATIONS[rotation]  # every frame is turned clockwise by rotation degrees: 0, 90, 180 or 270
         self.timeout = timeout  # seconds without a new frame before grab() gives up
         self.cap = cv2.VideoCapture(index)
         if not self.cap.isOpened():
@@ -59,7 +63,7 @@ class Camera:
                     self.error = RuntimeError(f"Cannot read from camera {self.index}")
                     self.new_frame.notify_all()
                     return
-                self.frame = frame
+                self.frame = cv2.rotate(frame, self.rotation) if self.rotation is not None else frame
                 self.count += 1
                 self.new_frame.notify_all()
 

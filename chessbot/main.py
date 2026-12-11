@@ -91,11 +91,11 @@ def main():
     )
 
     # Vision = detection (has something changed on the board) + recognition (which piece is on each square)
-    top_camera = Camera(config.TOP_CAMERA_INDEX)
+    top_camera = Camera(config.TOP_CAMERA_INDEX, config.TOP_CAMERA_ROTATION)
     vision = Vision(board, top_camera)
 
     # The arm, with wrist camera looking at the gripper
-    wrist_camera = Camera(config.WRIST_CAMERA_INDEX) if config.WRIST_CAMERA_INDEX is not None else None
+    wrist_camera = Camera(config.WRIST_CAMERA_INDEX, config.WRIST_CAMERA_ROTATION) if config.WRIST_CAMERA_INDEX is not None else None
     manipulator = Manipulator(board, wrist_camera)
 
     # Reads from all the blocks on its own, in a background thread
