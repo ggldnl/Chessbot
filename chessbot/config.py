@@ -42,12 +42,13 @@ VISION_FPS = 5  # frames the vision looks at per second
 SETTLE_SECONDS = 1.5  # nothing must move for this long before looking for a move
 REPORT_SECONDS = 5  # report a wrong board after it stays like that this long
 
-# Colors of the pieces, as HSV ranges (low, high) in OpenCV units: hue 0-179, saturation and value 0-255.
-# The board must stay out of both: its squares have no color (low saturation) or are too dark (low value).
-# Check them on the dashboard's masks feed
+# Colors of the pieces, as HSV ranges in OpenCV units: hue 0-179, saturation and value 0-255. low and high
+# bound each channel. Hue is a circle cut at red, 179 is next to 0: with hue_wraps the hues outside low..high
+# are taken instead, for a color across the cut. The board must stay out of both: its squares have no color
+# (low saturation). Tune them with notebooks/detection.ipynb, check them on the dashboard's masks feed
 PIECE_COLORS = {
-    "white": ((8, 50, 130), (30, 200, 255)),  # light brown
-    "black": ((0, 60, 40), (25, 255, 130)),  # dark brown
+    "white": {"low": (75, 40, 100), "high": (100, 255, 255), "hue_wraps": False},
+    "black": {"low": (6, 80, 120), "high": (169, 255, 255), "hue_wraps": True},
 }
 
 # Areas are in squares (the mean area of a square in the image), distances on the board in squares

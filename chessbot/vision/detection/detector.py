@@ -1,11 +1,10 @@
 """
 Detection by color masking.
 
-The pieces are wood, light brown for white and dark brown for black, on a black and white board. The board
-has no color, so a range of hue, saturation and value per piece color (PIECE_COLORS) separates the pieces
-from it. Hue and saturation barely move with the light. Brightness does, and it is what tells light wood from
-dark wood: each frame is brought to the brightness of the empty board saved by the calibration, using the
-white squares (the brightest pixels with no color on the board) as reference.
+Each side has pieces of its own color (PIECE_COLORS), on a black and white board. The board has no color, so
+a range of hue, saturation and value per piece color separates the pieces from it. Hue and saturation barely
+move with the light. Hue is a circle cut at red: for a color across the cut, the hues outside the range are
+taken instead of those inside it (hue_wraps).
 
 Around the board there can be things with the color of the pieces (a table, a wall): those seen in the empty
 board saved by the calibration are left out, with a margin since their color shifts with the light.
@@ -42,8 +41,6 @@ STEP = 0.1  # sampling step towards the camera, in squares
 MAX_HIDDEN = 4  # longest walk through the pieces in front of a hidden base, in squares
 CENTRE_TOLERANCE = 0.25  # how far from the centre of its square a piece can stand, in squares
 BACKGROUND_MARGIN = (5, 30, 255)  # widening of PIECE_COLORS (hue, saturation, value) for what is around the board
-WHITE_SATURATION = 40  # board pixels with less saturation have no color: black and white squares
-WHITE_PERCENTILE = 75  # of the value of the board pixels with no color, falls on the white squares
 
 COLORS = {chess.WHITE: (255, 255, 0), chess.BLACK: (255, 0, 255)}  # BGR, mask tint of each piece color
 APPEARED_COLOR = (0, 255, 0)
@@ -78,6 +75,25 @@ class Fit:
     squares: list  # squares they change
     fits: bool
     unseen: int  # changes they make that no blob shows, hidden by other pieces
+
+
+def color_mask(hsv, low, high, hue_wraps):
+    # Pixels of an HSV image inside the range (low, high). With hue_wraps, the hue outside low..high is taken instead
+    (h0, s0, v0), (h1, s1, v1) = low, high
+    mask = cv2.inRange(hsv, np.array((0, s0, v0), np.uint8), np.array((179, s1, v1), np.uint8))  # saturation and value
+    hue = cv2.inRange(hsv[..., 0], h0, h1)
+    if hue_wraps:
+        hue = cv2.bitwise_not(hue)
+    return cv2.bitwise_and(mask, hue)
+
+
+def widened(low, high, hue_wraps, margin):
+    # The range (low, high) widened by margin (hue, saturation, value) on each side
+    (h0, s0, v0), (h1, s1, v1) = low, high
+    h, s, v = margin
+    if hue_wraps:
+        h = -h  # the hues taken are outside h0..h1: narrowing that widens them
+    return (max(h0 - h, 0), max(s0 - s, 0), max(v0 - v, 0)), (min(h1 + h, 179), min(s1 + s, 255), min(v1 + v, 255))
 
 
 def expected_changes(before, after):
@@ -159,33 +175,28 @@ class Detector:
         cv2.fillConvexPoly(on_board, np.round(board.reshape(-1, 2)).astype(np.int32), 1)
         self.on_board = on_board.astype(bool)
 
-        # PIECE_COLORS as {color: (low, high)}
-        self.ranges = {color: tuple(np.array(v, np.uint8) for v in config.PIECE_COLORS[chess.COLOR_NAMES[color]]) for color in chess.COLORS}
+        # PIECE_COLORS as {color: (low, high, hue_wraps)}
+        self.ranges = {}
+        for color in chess.COLORS:
+            c = config.PIECE_COLORS[chess.COLOR_NAMES[color]]
+            self.ranges[color] = (c["low"], c["high"], c["hue_wraps"])
 
         empty = cv2.imread(str(config.CALIBRATION_FRAME))
         if empty is None:
             raise FileNotFoundError("No board calibration, run: python -m chessbot.vision.calibration.calibrate")
         empty = self.hsv(self.shrink(empty))
-        self.white = self.white_level(empty)  # brightness all frames are brought to
         self.roi = roi.astype(bool) & ~(self.background(empty) & ~self.on_board)
 
     @staticmethod
     def hsv(image):
         return cv2.cvtColor(cv2.GaussianBlur(image, (5, 5), 0), cv2.COLOR_BGR2HSV)
 
-    def white_level(self, hsv):
-        # Brightness of the white squares
-        board = hsv[self.on_board]
-        return max(float(np.percentile(board[board[:, 1] < WHITE_SATURATION, 2], WHITE_PERCENTILE)), 1.0)
-
     def background(self, hsv):
         # Pixels of the empty board's frame (hsv) with about the color of the pieces, at any brightness
         found = np.zeros(self.shape, np.uint8)
-        margin = np.array(BACKGROUND_MARGIN, int)
-        for low, high in self.ranges.values():
-            low = np.clip(low.astype(int) - margin, 0, 255).astype(np.uint8)
-            high = np.clip(high.astype(int) + margin, 0, (179, 255, 255)).astype(np.uint8)
-            found |= cv2.inRange(hsv, low, high)
+        for low, high, hue_wraps in self.ranges.values():
+            low, high = widened(low, high, hue_wraps, BACKGROUND_MARGIN)
+            found |= color_mask(hsv, low, high, hue_wraps)
         return cv2.dilate(found, np.ones((7, 7), np.uint8)).astype(bool)
 
     def shrink(self, frame):
@@ -198,11 +209,9 @@ class Detector:
     def masks(self, image):
         # {color: pixels with the color of its pieces}, of a shrunk frame
         hsv = self.hsv(image)
-        gain = self.white / self.white_level(hsv)
-        hsv[..., 2] = np.clip(hsv[..., 2] * gain, 0, 255).astype(np.uint8)
         masks = {}
-        for color, (low, high) in self.ranges.items():
-            mask = cv2.inRange(hsv, low, high)
+        for color, (low, high, hue_wraps) in self.ranges.items():
+            mask = color_mask(hsv, low, high, hue_wraps)
             mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))  # drop isolated pixels
             mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))  # fill small holes
             masks[color] = mask.astype(bool) & self.roi
