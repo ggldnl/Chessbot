@@ -16,6 +16,7 @@ Used by the game loop:
 - wait_for_robot_move(): wait until the robot's move shows on the real board
 
 The game board is only read here. The last results stay in `sides` and `last` for the dashboard.
+When the board looks wrong for a while it says so on the status line, then puts back the status it found.
 """
 
 import logging
@@ -24,7 +25,7 @@ from dataclasses import dataclass, field
 
 import chess
 
-from chessbot import config
+from chessbot import config, status
 from chessbot.vision.board import game_square
 from chessbot.vision.calibration.camera_model import load_calibration
 from chessbot.vision.detection.detector import Detector
@@ -63,15 +64,17 @@ class Vision:
         self.camera = camera
         self.recognizer = PieceRecognizer(model_file)
         self.calibration = load_calibration()
-        self.side_reader = SideReader(self.calibration)
+        self.side_reader = None  # made with the detector
         self.human_side = chess.WHITE  # set by wait_for_my_color()
         self.sides = None  # last sides reading
         self.detector = None  # made on the first frame, it needs its size
         self.reference = None  # masks of the last settled frame that matched the board
         self.previous = None  # masks of the previous frame, for motion
         self.last_motion = time.time()
+        self.moving = True  # something moved within SETTLE_SECONDS, for the logs
         self.next_step = 0  # time of the next step
         self.reported = None  # last reported squares, to report once
+        self.waiting = ""  # status line to put back once the board looks right again
         self.early_move = None  # our move, if played before the robot's move was confirmed
         self.last = None  # last result
 
@@ -88,6 +91,7 @@ class Vision:
         frame = self.camera.grab()
         if self.detector is None:
             self.detector = Detector(self.calibration, frame.shape)
+            self.side_reader = SideReader(self.detector.H)
         image = self.detector.shrink(frame)
         return frame, image, self.detector.masks(image)
 
@@ -100,7 +104,11 @@ class Vision:
         if self.previous is None or self.detector.is_moving(self.previous, masks):
             self.last_motion = time.time()
         self.previous = masks
-        return frame, image, masks, time.time() - self.last_motion - config.SETTLE_SECONDS
+        settled_for = time.time() - self.last_motion - config.SETTLE_SECONDS
+        if self.moving != (settled_for < 0):
+            self.moving = settled_for < 0
+            log.debug("Something is moving on the board" if self.moving else "The board settled")
+        return frame, image, masks, settled_for
 
     def wait_for_my_color(self):
         """
@@ -108,16 +116,18 @@ class Vision:
         """
         reported = False
         while True:
-            frame, _, _, settled_for = self.look()
+            _, _, masks, settled_for = self.look()
             if settled_for < 0:
                 continue
-            self.sides = self.side_reader.read(frame)
+            self.sides = self.side_reader.read(masks)
+            log.debug("Sides score %+.2f, threshold %.2f", self.sides.score, config.SIDES_THRESHOLD)
             if self.sides.human is not None:
                 self.human_side = self.sides.human
-                log.info("%s on your side", chess.COLOR_NAMES[self.human_side].capitalize())
+                log.info("Read %s on your side, %s on the robot's (score %+.2f)",
+                         chess.COLOR_NAMES[self.human_side], chess.COLOR_NAMES[not self.human_side], self.sides.score)
                 return self.human_side
             if settled_for > config.REPORT_SECONDS and not reported:
-                log.warning("Cannot tell the colors apart: set up the pieces for a new game, white on one side and black on the other")
+                status.say("Cannot tell the colors apart: set up the pieces for a new game, white on one side and black on the other", logging.WARNING)
                 reported = True
 
     def start(self):
@@ -127,6 +137,7 @@ class Vision:
         self.last_motion = time.time()
         self.early_move = None
         self.last = None
+        log.info("Watching the board for moves, %s on your side", chess.COLOR_NAMES[self.human_side])
 
     def confirm(self, result):
         # The result's frame becomes the new reference
@@ -153,14 +164,18 @@ class Vision:
         return result
 
     def report(self, result):
-        # Warn once if the board stays wrong for a while
+        # Warn once if the board stays wrong for a while, put the status back once it looks right
         if result.wrong and result.settled_for > config.REPORT_SECONDS and result.wrong != self.reported:
-            log.warning("Check the board: %s", describe(result))
+            status.say(f"Check the board: {describe(result)}", logging.WARNING)
             self.reported = result.wrong
+        elif self.reported and result.settled and not result.wrong:
+            log.info("The board looks right again")
+            status.say(self.waiting)
+            self.reported = None
 
     def wait_for_move(self, stop=lambda: False):
         # Return the next legal move (not pushed), None if stop() is true
-        self.reported = None
+        self.reported, self.waiting = None, status.text
         while not stop():
             if self.early_move:
                 move, self.early_move = self.early_move, None
@@ -168,6 +183,7 @@ class Vision:
             result = self.step()
             if result.move:
                 self.confirm(result)
+                log.info("Seen %s on the board", self.board.san(result.move))
                 return result.move
             if result.settled and not result.wrong:
                 self.confirm(result)  # refresh the reference against slow light changes
@@ -179,11 +195,14 @@ class Vision:
         Wait until the robot's last move shows on the board.
         If we already replied, our move is kept for the next wait_for_move()
         """
-        self.reported = None
+        self.reported, self.waiting = None, status.text
         while True:
             result = self.step(unseen=1)
             if result.settled and not result.wrong:
                 self.confirm(result)
                 self.early_move = result.move
+                log.info("Seen the robot's move on the board")
+                if result.move:
+                    log.info("Seen your reply %s with it", self.board.san(result.move))
                 return
             self.report(result)

@@ -9,6 +9,8 @@ import logging
 
 import chess
 
+from chessbot import status
+
 log = logging.getLogger(__name__)
 
 OUT = "out"  # where captured pieces go
@@ -51,7 +53,11 @@ class Manipulator:
 
     def play(self, move):
         # Play a move on the real board, before it is pushed on the game board
-        for frm, to in plan(self.board, move):
+        actions = plan(self.board, move)
+        # TODO real arm, for now the move is done by hand
+        steps = ", then ".join(f"{frm} to {to}" for frm, to in actions)
+        status.say(f"Robot's move {self.board.san(move)}: play it by hand, {steps}")
+        for frm, to in actions:
             self.pick_and_place(frm, to)
 
     def pick_and_place(self, frm, to):

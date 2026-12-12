@@ -19,10 +19,10 @@ COMPUTER_LEVEL = 3  # 1 (weakest) to 8 (strongest), only used against the comput
 
 # Cameras
 
-TOP_CAMERA_INDEX = 2  # /dev/videoN, the camera above the board
+TOP_CAMERA_INDEX = 0  # /dev/videoN, the camera above the board
 TOP_CAMERA_ROTATION = 180  # degrees clockwise (0, 90, 180 or 270) that turn its image upright
 
-WRIST_CAMERA_INDEX = 0  # the camera in the gripper, None while it is not connected
+WRIST_CAMERA_INDEX = 2  # the camera in the gripper, None while it is not connected
 WRIST_CAMERA_ROTATION = 180  # degrees clockwise (0, 90, 180 or 270) that turn its image upright
 
 CAMERA_WIDTH = 1280  # ignored if the camera does not support it
@@ -45,9 +45,10 @@ REPORT_SECONDS = 5  # report a wrong board after it stays like that this long
 # Colors of the pieces, as HSV ranges in OpenCV units: hue 0-179, saturation and value 0-255. low and high
 # bound each channel. Hue is a circle cut at red, 179 is next to 0: with hue_wraps the hues outside low..high
 # are taken instead, for a color across the cut. The board must stay out of both: its squares have no color
-# (low saturation). Tune them with notebooks/detection.ipynb, check them on the dashboard's masks feed
+# (low saturation). The pieces can have any color: the rest of the code only knows them as white and black.
+# Tune them with notebooks/detection.ipynb, check them on the dashboard's masks feed
 PIECE_COLORS = {
-    "white": {"low": (75, 40, 100), "high": (100, 255, 255), "hue_wraps": False},
+    "white": {"low": (50, 40, 100), "high": (100, 255, 255), "hue_wraps": False},
     "black": {"low": (6, 80, 120), "high": (169, 255, 255), "hue_wraps": True},
 }
 
@@ -60,9 +61,9 @@ BASE_RADIUS = 0.3  # radius of the pieces' bases: the camera sees the front edge
 
 # Sides
 
-# Minimum brightness difference (0-255) between the two halves, compared with the empty board, to tell
-# which color is on the human's side
-SIDES_THRESHOLD = 5
+# Minimum difference between the two halves of the board in the share of squares covered by white pieces
+# minus black ones (0-2), to tell which color is on the human's side. Each reading is logged at DEBUG level
+SIDES_THRESHOLD = 0.05
 
 # Board and pieces
 

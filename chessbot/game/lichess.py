@@ -105,11 +105,14 @@ class Lichess:
                     log.warning("Lichess refused the game: %s", reason or error.message)
                     return False
                 game_id = self.wait_for_new_game(known, timeout=10)  # None if the seek expired
+                if game_id is None:
+                    log.info("Nobody accepted the seek yet, seeking again")
         else:
             log.info("Challenging the computer, level %d, playing %s", self.computer_level, chess.COLOR_NAMES[color])
             self.client.challenges.create_ai(
                 level=self.computer_level, clock_limit=self.minutes * 60, clock_increment=self.increment, color=chess.COLOR_NAMES[color]
             )
+            log.info("Challenge sent, waiting for Lichess to start the game")
             game_id = self.wait_for_new_game(known)
 
         if self.started[game_id] != color:
@@ -143,6 +146,8 @@ class Lichess:
             with self.changed:
                 self.moves = [chess.Move.from_uci(uci) for uci in event["moves"].split()]
                 self.status = event["status"]
+                if not self.ended and event["status"] not in ("created", "started"):
+                    log.info("Lichess ended the game: %s", event["status"])
                 self.ended = event["status"] not in ("created", "started")
                 self.clocks = {
                     "white": seconds(event["wtime"]),

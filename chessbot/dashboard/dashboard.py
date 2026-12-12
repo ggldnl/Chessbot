@@ -1,8 +1,8 @@
 """
 Web dashboard with the game, the vision data, the camera feeds and the logs.
 
-It reads from the other blocks by itself in the Flask thread, only the status line is set from outside.
-Every block is optional.
+It reads from the other blocks by itself in the Flask thread, the status line comes from chessbot.status.
+Every block is optional. The masks feed needs only the top camera, so it shows the piece colors before any game.
 Boards are shown from the human's side. Images are shown as they come, from the robot's side, never rotated.
 
 The page polls /state and shows the feeds as MJPEG streams.
@@ -19,9 +19,10 @@ import chess
 import cv2
 from flask import Flask, Response, abort, jsonify, request
 
-from chessbot import config
+from chessbot import config, status
 from chessbot.vision.board import draw_squares, warp, warp_wide
 from chessbot.vision.calibration.camera_model import load_calibration
+from chessbot.vision.detection.detector import Detector
 
 log = logging.getLogger(__name__)
 
@@ -40,7 +41,7 @@ def game_state(board, clocks):
 def sides_state(sides):
     return {
         "human": chess.COLOR_NAMES[sides.human] if sides.human is not None else None,
-        "brightening": sides.brightening,
+        "cover": sides.cover,
     }
 
 
@@ -100,7 +101,7 @@ class Dashboard:
         self.wrist_camera = wrist_camera
         self.game = game
         self.port = port
-        self.status = ""  # the line at the top of the page
+        self.detector = None  # for the masks feed, made on the first frame
         self.logs = LogLines()
         logging.getLogger().addHandler(self.logs)
 
@@ -126,20 +127,17 @@ class Dashboard:
         if self.top_camera is not None:
             feeds["board"] = (self.top_camera.latest, None)
             feeds["top-down"] = (self.top_camera.latest, lambda frame: draw_squares(*warp_wide(frame, self.calibration.H), human_side=self.human_side()))
-        if self.vision is not None:
-            feeds["masks"] = (lambda: self.vision.last, self.masks_image)
-            feeds["detection"] = (lambda: self.vision.last, self.detection_image)
+            feeds["masks"] = (self.top_camera.latest, self.masks_image)
         if self.wrist_camera is not None:
             feeds["wrist"] = (self.wrist_camera.latest, None)
         return feeds
 
-    def masks_image(self, result):
-        # The pixels taken for pieces of each color
-        return self.vision.detector.draw_masks(result.image, result.masks)
-
-    def detection_image(self, result):
-        # Pieces that appeared and vanished since the reference, with the squares of their bases
-        return self.vision.detector.draw(result.image, result.changes)
+    def masks_image(self, frame):
+        # The pixels taken for white and black pieces in a camera frame, as the vision masks them
+        if self.detector is None:
+            self.detector = Detector(self.calibration, frame.shape)
+        image = self.detector.shrink(frame)
+        return self.detector.draw_masks(image, self.detector.masks(image))
 
     def calibration_image(self):
         # Top-down view of the calibration frame, squares named for ?human=white or black
@@ -151,7 +149,7 @@ class Dashboard:
     def get_state(self):
         logs_after = request.args.get("logs_after", -1, type=int)
         state = {
-            "status": self.status,
+            "status": status.text,
             "orientation": chess.COLOR_NAMES[self.human_side()],  # color at the bottom of the boards
             "feeds": list(self.feeds()),
             "now": time.time(),

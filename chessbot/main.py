@@ -13,7 +13,9 @@ Usage:
 
 import logging
 
-from chessbot import config
+import chess
+
+from chessbot import config, status
 from chessbot.vision.camera import Camera
 from chessbot.dashboard.dashboard import Dashboard
 from chessbot.game.board import GameBoard
@@ -35,14 +37,19 @@ def game_loop(board, lichess, vision, manipulator, dashboard):
     Plays one game, from looking for an opponent to the end.
     """
 
+    status.say("Press the button to look for a game")
     input("Press the button to look for a game...")
     board.reset()
-    dashboard.status = "Set up the pieces: the color on your side is the one you play"
+    status.say("Waiting for you to set up the pieces for a new game: the color on your side is the one you play")
     my_color = vision.wait_for_my_color()
+    color_name = chess.COLOR_NAMES[my_color]
 
-    dashboard.status = "Looking for an opponent..."
+    if config.OPPONENT == "computer":
+        status.say(f"You play {color_name}: challenging the Lichess computer, level {config.COMPUTER_LEVEL}...")
+    else:
+        status.say(f"You play {color_name}: looking for an opponent on Lichess...")
     if not lichess.start_game(my_color):
-        dashboard.status = "Lichess refused the game, see the logs. Press the button to try again"
+        status.say("Lichess refused the game, see the logs. Press the button to try again", logging.WARNING)
         return
     vision.start()
 
@@ -50,28 +57,27 @@ def game_loop(board, lichess, vision, manipulator, dashboard):
 
         if board.turn == my_color:
             # Our turn: wait for our move on the board and send it
-            dashboard.status = "Your turn"
+            status.say(f"Your turn ({color_name}): play your move on the board")
             move = vision.wait_for_move(stop=lichess.game_over)
             if move is None:
                 break  # game ended while we were thinking
-            log.info("You played %s", board.san(move))
+            log.info("You played %s, sending it to Lichess", board.san(move))
             lichess.make_move(move)
             board.push(move)
 
         else:
             # Opponent's turn: get their move, the arm plays it, the camera checks it
-            dashboard.status = "Opponent's turn"
+            status.say("Opponent's turn: waiting for their move on Lichess")
             move = lichess.wait_for_opponent_move()
             if move is None:
                 break  # game ended while they were thinking
             log.info("Opponent played %s", board.san(move))
-            dashboard.status = f"Robot playing {board.san(move)}"
-            manipulator.play(move)
+            manipulator.play(move)  # says what the robot is doing
             board.push(move)
             vision.wait_for_robot_move()
 
-    log.info("Game over: %s", lichess.status)
-    dashboard.status = f"Game over: {lichess.status}. Press the button for a new game"
+    log.info("Game over after %d moves: %s", len(board.move_stack), lichess.status)
+    status.say(f"Game over: {lichess.status}. Press the button for a new game")
 
 
 def main():
@@ -102,15 +108,15 @@ def main():
     # Runs in its own thread
     dashboard = Dashboard(board, top_camera, vision, wrist_camera, game=lichess)
     dashboard.start()
-    dashboard.status = "Press the button to look for a game"
 
     try:
         while True:
             game_loop(board, lichess, vision, manipulator, dashboard)
     except KeyboardInterrupt:
-        log.info("Interrupted by user")
+        status.say("Stopped by the user")
     except Exception:
         log.exception("Unexpected error")
+        status.say("Stopped by an unexpected error, see the logs", logging.ERROR)
     finally:
         lichess.abandon()  # otherwise it is lost on time
         cameras = [top_camera] + ([wrist_camera] if wrist_camera else [])

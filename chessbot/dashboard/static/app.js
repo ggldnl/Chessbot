@@ -4,9 +4,9 @@
 const FILES = "abcdefgh";
 const GLYPHS = { k: "♚", q: "♛", r: "♜", b: "♝", n: "♞", p: "♟" };
 const PIECE_LETTERS = { pawn: "p", knight: "n", bishop: "b", rook: "r", queen: "q", king: "k" };
-const FEEDS = ["board", "top-down", "masks", "detection", "wrist"];
+const FEEDS = ["board", "top-down", "masks", "wrist"];
 const MAX_LOG_LINES = 500;  // as DASHBOARD_LOG_LINES in config.py
-const FULL_TINT = 50;  // change from the empty board that gives a full tint
+const FULL_TINT = 0.5;  // share of a square covered by one color that gives a full tint
 
 let lastProbs = null;  // recognition only runs when the board is settled, keep the last one
 let lastLogId = -1;  // last log line received
@@ -93,12 +93,12 @@ function drawCalibration(orientation) {
 }
 
 function drawSides(sides) {
-  // brightening has the robot at the bottom, read it flipped
+  // cover (white minus black) has the robot at the bottom, read it flipped
   const board = $("sides-board");
   board.classList.toggle("off", !sides);
   drawBoard(board, "white", (square, div) => {
     if (!sides) return;
-    const value = sides.brightening[Number(square[1]) - 1][7 - FILES.indexOf(square[0])];
+    const value = sides.cover[Number(square[1]) - 1][7 - FILES.indexOf(square[0])];
     const tint = Math.min(Math.abs(value) / FULL_TINT, 1) * 0.85;
     div.innerHTML += `<span class="tint" style="background:${value > 0 ? "#fff" : "#000"};opacity:${tint}"></span>`;
   });

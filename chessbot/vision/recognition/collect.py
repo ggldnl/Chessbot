@@ -20,7 +20,7 @@ import time
 import chess
 import cv2
 
-from chessbot import config
+from chessbot import config, status
 from chessbot.vision.camera import Camera
 from chessbot.dashboard.dashboard import Dashboard
 from chessbot.game.board import GameBoard
@@ -71,11 +71,11 @@ def main():
     dashboard = Dashboard(board, top_camera=camera)
     dashboard.start()
 
-    dashboard.status = "Set up this position, then press Enter in the terminal"
+    status.say("Set up this position, then press Enter in the terminal")
     print(board.unicode(empty_square="."))
     input("Set up this position and press Enter...")
 
-    dashboard.status = "Taking pictures, vary the light a bit"
+    status.say("Taking pictures, vary the light a bit")
     stamp = time.strftime("%Y%m%d-%H%M%S")
     for i in range(args.frames):
         for square, image in square_images(camera.grab(), calibration).items():
@@ -84,7 +84,7 @@ def main():
             cv2.imwrite(str(folder / f"{stamp}_{i:03d}_{chess.square_name(square)}.png"), image)
         print(f"Frame {i + 1}/{args.frames}")
         time.sleep(0.5)
-    dashboard.status = "Done"
+    status.say("Done")
     print(f"Saved {args.frames * 64} images in {config.DATASET_DIR}")
 
 

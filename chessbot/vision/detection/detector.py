@@ -1,7 +1,8 @@
 """
 Detection by color masking.
 
-Each side has pieces of its own color (PIECE_COLORS), on a black and white board. The board has no color, so
+Each side has pieces of its own color (PIECE_COLORS), on a black and white board. Whatever their real color,
+the pieces are only known as white and black from here on. The board has no color, so
 a range of hue, saturation and value per piece color separates the pieces from it. Hue and saturation barely
 move with the light. Hue is a circle cut at red: for a color across the cut, the hues outside the range are
 taken instead of those inside it (hue_wraps).
@@ -42,7 +43,8 @@ MAX_HIDDEN = 4  # longest walk through the pieces in front of a hidden base, in 
 CENTRE_TOLERANCE = 0.25  # how far from the centre of its square a piece can stand, in squares
 BACKGROUND_MARGIN = (5, 30, 255)  # widening of PIECE_COLORS (hue, saturation, value) for what is around the board
 
-COLORS = {chess.WHITE: (255, 255, 0), chess.BLACK: (255, 0, 255)}  # BGR, mask tint of each piece color
+# BGR, mask tint of the white and black pieces whatever their real color, each outlined in the other one
+MASK_COLORS = {chess.WHITE: (255, 255, 255), chess.BLACK: (0, 0, 0)}
 APPEARED_COLOR = (0, 255, 0)
 VANISHED_COLOR = (0, 0, 255)
 BASE_COLOR = (0, 255, 255)
@@ -185,7 +187,8 @@ class Detector:
         if empty is None:
             raise FileNotFoundError("No board calibration, run: python -m chessbot.vision.calibration.calibrate")
         empty = self.hsv(self.shrink(empty))
-        self.roi = roi.astype(bool) & ~(self.background(empty) & ~self.on_board)
+        # self.roi = roi.astype(bool) & ~(self.background(empty) & ~self.on_board)
+        self.roi = roi.astype(bool)
 
     @staticmethod
     def hsv(image):
@@ -334,11 +337,14 @@ class Detector:
         return changes
 
     def draw_masks(self, image, masks):
-        # The piece masks tinted on a copy of the shrunk frame, the area searched outlined
+        # The piece masks on a copy of the shrunk frame, white pieces in white, black ones in black, the area searched outlined
         tint = image.copy()
         for color, mask in masks.items():
-            tint[mask] = COLORS[color]
-        out = cv2.addWeighted(tint, 0.5, image, 0.5, 0)
+            tint[mask] = MASK_COLORS[color]
+        out = cv2.addWeighted(tint, 0.6, image, 0.4, 0)
+        for color, mask in masks.items():
+            contours, _ = cv2.findContours(mask.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            cv2.drawContours(out, contours, -1, MASK_COLORS[not color], 1)
         contours, _ = cv2.findContours(self.roi.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         cv2.drawContours(out, contours, -1, BASE_COLOR, 1)
         return out
