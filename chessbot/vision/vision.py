@@ -2,11 +2,12 @@
 Watches the board with the top camera: our color before a game, the moves during it.
 
 Each step() looks at one frame:
-1. compare with the previous frame to see if something is moving
-2. once nothing moved for SETTLE_SECONDS, compare with the reference frame pixel by pixel and recognize the pieces
+1. mask the pieces by color, and compare with the previous frame's masks to see if something is moving
+2. once nothing moved for SETTLE_SECONDS, compare the masks with the reference ones to see which pieces
+   appeared and vanished, and recognize the pieces
 3. the matcher finds the legal move that explains both
 
-The reference is the last settled frame that matched the board, so it never has a hand in it.
+The reference is the masks of the last settled frame that matched the board, so it never has a hand in it.
 Anything that is not a legal move is reported as wrong squares.
 
 Used by the game loop:
@@ -38,9 +39,9 @@ log = logging.getLogger(__name__)
 @dataclass
 class Result:
     frame: object = None  # the camera image
-    image: object = None  # the shrunk frame the detection compares
-    changed: object = None  # mask of the pixels changed from the reference
-    changes: dict = field(default_factory=dict)  # {square: share of its floor that changed}, for the dashboard
+    image: object = None  # the shrunk frame the detection masks
+    masks: dict = None  # {color: mask of its pieces}
+    changes: object = None  # pieces that appeared and vanished since the reference
     fit: object = None  # detection fit of the move found or of no move, only when settled
     settled: bool = False
     settled_for: float = 0  # seconds since the board settled
@@ -66,8 +67,8 @@ class Vision:
         self.human_side = chess.WHITE  # set by wait_for_my_color()
         self.sides = None  # last sides reading
         self.detector = None  # made on the first frame, it needs its size
-        self.reference = None  # last settled shrunk frame that matched the board
-        self.previous = None  # previous shrunk frame, for motion
+        self.reference = None  # masks of the last settled frame that matched the board
+        self.previous = None  # masks of the previous frame, for motion
         self.last_motion = time.time()
         self.next_step = 0  # time of the next step
         self.reported = None  # last reported squares, to report once
@@ -83,22 +84,23 @@ class Vision:
         return self.in_game(square_images(frame, self.calibration))
 
     def grab(self):
-        # Camera frame and its shrunk copy for the detection
+        # Camera frame, its shrunk copy for the detection and the piece masks
         frame = self.camera.grab()
         if self.detector is None:
             self.detector = Detector(self.calibration, frame.shape)
-        return frame, self.detector.shrink(frame)
+        image = self.detector.shrink(frame)
+        return frame, image, self.detector.masks(image)
 
     def look(self):
-        # Next frame at VISION_FPS, its shrunk copy and seconds settled (negative if not yet)
+        # Next frame at VISION_FPS, its shrunk copy, masks and seconds settled (negative if not yet)
         time.sleep(max(0, self.next_step - time.time()))
         self.next_step = time.time() + 1 / config.VISION_FPS
 
-        frame, image = self.grab()
-        if self.previous is None or self.detector.is_moving(self.previous, image):
+        frame, image, masks = self.grab()
+        if self.previous is None or self.detector.is_moving(self.previous, masks):
             self.last_motion = time.time()
-        self.previous = image
-        return frame, image, time.time() - self.last_motion - config.SETTLE_SECONDS
+        self.previous = masks
+        return frame, image, masks, time.time() - self.last_motion - config.SETTLE_SECONDS
 
     def wait_for_my_color(self):
         """
@@ -106,7 +108,7 @@ class Vision:
         """
         reported = False
         while True:
-            frame, _, settled_for = self.look()
+            frame, _, _, settled_for = self.look()
             if settled_for < 0:
                 continue
             self.sides = self.side_reader.read(frame)
@@ -120,7 +122,7 @@ class Vision:
 
     def start(self):
         # Start watching, the current frame becomes the reference
-        _, self.reference = self.grab()
+        _, _, self.reference = self.grab()
         self.previous = self.reference
         self.last_motion = time.time()
         self.early_move = None
@@ -128,24 +130,24 @@ class Vision:
 
     def confirm(self, result):
         # The result's frame becomes the new reference
-        self.reference = result.image
+        self.reference = result.masks
 
     def step(self, unseen=0):
         """
         Look at one frame. unseen: how many of the last moves on the board the reference doesn't show yet (the robot's)
         """
-        frame, image, settled_for = self.look()
-        changed = self.detector.changed(self.reference, image)
-        result = Result(frame=frame, image=image, changed=changed, changes=self.detector.floor_changes(changed, self.human_side))
+        frame, image, masks, settled_for = self.look()
+        changes = self.detector.changes(self.reference, masks, self.human_side)
+        result = Result(frame=frame, image=image, masks=masks, changes=changes)
         if settled_for >= 0:
 
             result.settled, result.settled_for = True, settled_for
 
             # TODO replace yesman with proper inference
             # result.probs = self.recognizer.predict(self.square_images(frame))
-            result.probs = self.recognizer.yesman(self.square_images(frame), self.board)
+            result.probs = self.recognizer.yesman(self.square_images(frame))
 
-            match = match_move(self.board, self.detector, changed, result.probs, unseen, self.human_side)
+            match = match_move(self.board, changes, result.probs, unseen)
             result.move, result.wrong, result.expected, result.fit = match.move, match.wrong, match.expected, match.fit
         self.last = result
         return result

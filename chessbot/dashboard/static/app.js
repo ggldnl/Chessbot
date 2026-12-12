@@ -4,7 +4,7 @@
 const FILES = "abcdefgh";
 const GLYPHS = { k: "♚", q: "♛", r: "♜", b: "♝", n: "♞", p: "♟" };
 const PIECE_LETTERS = { pawn: "p", knight: "n", bishop: "b", rook: "r", queen: "q", king: "k" };
-const FEEDS = ["board", "top-down", "footprints", "detection", "wrist"];
+const FEEDS = ["board", "top-down", "masks", "detection", "wrist"];
 const MAX_LOG_LINES = 500;  // as DASHBOARD_LOG_LINES in config.py
 const FULL_TINT = 50;  // change from the empty board that gives a full tint
 
@@ -102,17 +102,12 @@ function drawSides(sides) {
     const tint = Math.min(Math.abs(value) / FULL_TINT, 1) * 0.85;
     div.innerHTML += `<span class="tint" style="background:${value > 0 ? "#fff" : "#000"};opacity:${tint}"></span>`;
   });
-  if (!sides) {
-    $("sides-caption").textContent = "Sides: checked before each game";
-    return;
-  }
+  if (!sides) return;
 
   const robot = sides.human === "white" ? "black" : sides.human === "black" ? "white" : null;
   board.innerHTML +=
     `<span class="side-label top ${robot || ""}">Robot: ${robot || "?"}</span>` +
     `<span class="side-label bottom ${sides.human || ""}">You: ${sides.human || "?"}</span>`;
-  $("sides-caption").textContent =
-    `Sides: your half got ${Math.abs(sides.score)} ${sides.score >= 0 ? "brighter" : "darker"} than the robot's (needs ${sides.threshold})`;
 }
 
 function drawVisionState(vision) {
@@ -133,24 +128,15 @@ function drawVisionState(vision) {
 }
 
 function drawChanges(vision, orientation) {
-  // changes: % of each square's floor that changed, fit: how well the chosen moves explain all the changed pixels
-  const moved = vision.fit ? vision.fit.squares : [];
+  // blobs: pieces that appeared and vanished, at the square of their base. moved: squares the detected moves change
   drawBoard($("changes-board"), orientation, (square, div) => {
-    const value = vision.changes[square] || 0;
-    div.innerHTML += `<span class="heat" style="opacity:${(value / 100) * 0.85}"></span>`;
-    if (moved.includes(square)) div.classList.add("changed");
+    for (const blob of vision.blobs.filter((b) => b.square === square)) {
+      const kind = blob.appeared ? "appeared" : "vanished";
+      div.innerHTML += `<span class="blob ${kind} ${blob.color}${blob.hidden ? " hidden" : ""}"></span>`;
+    }
+    if (vision.moved.includes(square)) div.classList.add("changed");
     if (vision.wrong.includes(square)) div.classList.add("wrong");
-    if (value >= 10) div.innerHTML += `<span class="value">${value}</span>`;
   });
-
-  const fit = vision.fit;
-  let caption = "Detection: how much of each square changed";
-  if (fit) {
-    const moves = fit.moves.length ? fit.moves.join(" ") : "no move";
-    const coverage = fit.coverage !== null ? `, its pieces changed ${fit.coverage}% (needs ${fit.min_coverage}%)` : "";
-    caption = `Detection: ${moves} leaves ${fit.unexplained} squares of change unexplained (max ${fit.max_unexplained})${coverage}`;
-  }
-  $("changes-caption").textContent = caption;
 }
 
 function drawRecognition(vision, orientation) {
@@ -158,9 +144,6 @@ function drawRecognition(vision, orientation) {
   const board = $("recognition-board");
   board.classList.toggle("off", !lastProbs);
   board.classList.toggle("stale", !vision.probs);
-  $("recognition-caption").textContent = lastProbs
-    ? "Recognition: what each square looks like, % when unsure"
-    : "Recognition: waiting for the board to settle";
 
   drawBoard(board, orientation, (square, div) => {
     if (vision.wrong.includes(square)) div.classList.add("wrong");
@@ -228,7 +211,7 @@ async function poll() {
 }
 
 // Empty boards until data arrives
-const empty = { changes: {}, wrong: [], fit: null, probs: null, settled: true };
+const empty = { blobs: [], wrong: [], moved: [], probs: null, settled: true };
 drawBoard($("game-board"), "white", () => {}, true);
 drawSides(null);
 drawChanges(empty, "white");

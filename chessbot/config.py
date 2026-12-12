@@ -36,24 +36,26 @@ CALIBRATION_FILE = Path("chessbot/vision/calibration/data/calibration.npz")
 CALIBRATION_FRAME = Path("chessbot/vision/calibration/data/calibration_frame.png")
 CALIBRATION_PREVIEW = Path("chessbot/vision/calibration/data/calibration_preview.png")
 
-# Change detection
+# Detection
 
 VISION_FPS = 5  # frames the vision looks at per second
 SETTLE_SECONDS = 1.5  # nothing must move for this long before looking for a move
 REPORT_SECONDS = 5  # report a wrong board after it stays like that this long
 
-# Areas are in squares (the mean area of a square in the image)
-DETECTION_SCALE = 0.5  # frames are shrunk by this before comparing them
-PIXEL_THRESHOLD = 25  # difference (0-255) above the noise for a pixel to count as changed
-MOTION_AREA = 0.1  # changed area between consecutive frames above which something is moving
-FOOTPRINT_MARGIN = 3  # pixels added around the footprints, for small calibration errors
+# Colors of the pieces, as HSV ranges (low, high) in OpenCV units: hue 0-179, saturation and value 0-255.
+# The board must stay out of both: its squares have no color (low saturation) or are too dark (low value).
+# Check them on the dashboard's masks feed
+PIECE_COLORS = {
+    "white": ((8, 50, 130), (30, 200, 255)),  # light brown
+    "black": ((0, 60, 40), (25, 255, 130)),  # dark brown
+}
 
-# Changed area outside the footprints of the move that is still accepted. Higher tolerates shadows,
-# but a hand on the board can then pass as a move
-MAX_UNEXPLAINED = 0.3
-
-# Share of each moved piece's visible footprint that must change
-MIN_COVERAGE = 0.3
+# Areas are in squares (the mean area of a square in the image), distances on the board in squares
+DETECTION_SCALE = 0.5  # frames are shrunk by this before masking them
+SLIVER_PX = 2  # mask changes thinner than twice this, in shrunk pixels, are pieces that barely moved
+MOTION_AREA = 0.1  # mask change between consecutive frames above which something is moving
+MIN_BLOB_AREA = 0.1  # smaller blobs of appeared or vanished pixels are noise
+BASE_RADIUS = 0.3  # radius of the pieces' bases: the camera sees the front edge, the centre is this behind it
 
 # Sides
 

@@ -22,7 +22,6 @@ from flask import Flask, Response, abort, jsonify, request
 from chessbot import config
 from chessbot.vision.board import draw_squares, warp, warp_wide
 from chessbot.vision.calibration.camera_model import load_calibration
-from chessbot.vision.footprints import Footprints
 
 log = logging.getLogger(__name__)
 
@@ -41,21 +40,16 @@ def game_state(board, clocks):
 def sides_state(sides):
     return {
         "human": chess.COLOR_NAMES[sides.human] if sides.human is not None else None,
-        "score": round(sides.score, 1),
-        "threshold": config.SIDES_THRESHOLD,
         "brightening": sides.brightening,
     }
 
 
-def fit_state(fit):
-    coverage = fit.min_coverage
+def blob_state(blob):
     return {
-        "moves": [move.uci() for move in fit.moves],
-        "squares": [chess.square_name(sq) for sq in fit.coverage],  # squares the moves change
-        "unexplained": round(fit.unexplained, 2),
-        "max_unexplained": config.MAX_UNEXPLAINED,
-        "coverage": round(coverage * 100) if coverage is not None else None,
-        "min_coverage": round(config.MIN_COVERAGE * 100),
+        "square": chess.square_name(blob.square),
+        "color": chess.COLOR_NAMES[blob.color],
+        "appeared": blob.appeared,
+        "hidden": blob.hidden,
     }
 
 
@@ -64,8 +58,8 @@ def vision_state(result):
         "settled": result.settled,
         "move": result.move.uci() if result.move else None,
         "wrong": [chess.square_name(sq) for sq in result.wrong],
-        "changes": {chess.square_name(sq): round(v * 100) for sq, v in result.changes.items()},  # % of the floor
-        "fit": fit_state(result.fit) if result.fit else None,
+        "blobs": [blob_state(blob) for blob in result.changes.blobs],  # pieces that appeared and vanished
+        "moved": [chess.square_name(sq) for sq in result.fit.squares] if result.fit else [],  # squares the fit's moves change
         "probs": {chess.square_name(sq): p for sq, p in result.probs.items()} if result.probs else None,
     }
 
@@ -97,7 +91,6 @@ class Dashboard:
     def __init__(self, board=None, top_camera=None, vision=None, wrist_camera=None, game=None, port=config.DASHBOARD_PORT):
         # board: a GameBoard, game: the Lichess client (for the clocks)
         self.calibration = load_calibration()
-        self.footprints = Footprints(self.calibration)
         self.calibration_frame = cv2.imread(str(config.CALIBRATION_FRAME))
         if self.calibration_frame is None:
             raise FileNotFoundError("No board calibration, run: python -m chessbot.vision.calibration.calibrate")
@@ -133,17 +126,20 @@ class Dashboard:
         if self.top_camera is not None:
             feeds["board"] = (self.top_camera.latest, None)
             feeds["top-down"] = (self.top_camera.latest, lambda frame: draw_squares(*warp_wide(frame, self.calibration.H), human_side=self.human_side()))
-            if self.board is not None:
-                feeds["footprints"] = (self.top_camera.latest, lambda frame: self.footprints.draw(frame, self.board.snapshot(), self.human_side()))
         if self.vision is not None:
+            feeds["masks"] = (lambda: self.vision.last, self.masks_image)
             feeds["detection"] = (lambda: self.vision.last, self.detection_image)
         if self.wrist_camera is not None:
             feeds["wrist"] = (self.wrist_camera.latest, None)
         return feeds
 
+    def masks_image(self, result):
+        # The pixels taken for pieces of each color
+        return self.vision.detector.draw_masks(result.image, result.masks)
+
     def detection_image(self, result):
-        # What the detection compared: changed pixels and the footprints of its fit
-        return self.vision.detector.draw(result.image, result.changed, result.fit.explained if result.fit else None)
+        # Pieces that appeared and vanished since the reference, with the squares of their bases
+        return self.vision.detector.draw(result.image, result.changes)
 
     def calibration_image(self):
         # Top-down view of the calibration frame, squares named for ?human=white or black

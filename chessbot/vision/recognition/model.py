@@ -14,7 +14,6 @@ import torch
 import torchvision
 
 from chessbot import config
-from chessbot.vision.recognition.dataset import label_of
 
 log = logging.getLogger(__name__)
 
@@ -55,12 +54,7 @@ class PieceRecognizer:
         with torch.no_grad():
             probs = torch.softmax(self.model(batch), dim=1).numpy()
         return {sq: dict(zip(self.labels, probs[i].tolist())) for i, sq in enumerate(chess.SQUARES)}
-    
-    def yesman(self, images, board, confidence=0.99):
-        # Mockup of predict: the piece of board on each square gets confidence, the other labels share the rest
-        rest = (1 - confidence) / (len(self.labels) - 1)
-        probs = {}
-        for sq in chess.SQUARES:
-            current = label_of(board.piece_at(sq))
-            probs[sq] = {label: confidence if label == current else rest for label in self.labels}
-        return probs
+
+    def yesman(self, images):
+        # Mockup of predict until the model is trained: every label equally likely, so it agrees with any move
+        return {sq: {label: 1 / len(self.labels) for label in self.labels} for sq in chess.SQUARES}

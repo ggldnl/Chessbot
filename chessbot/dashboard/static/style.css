@@ -129,7 +129,13 @@ figcaption { margin-top: 6px; font-size: 12px; color: var(--muted); }
 .piece.white { color: #fff; text-shadow: 0 0 1px #111, 0 0 1px #111, 0 1px 2px rgba(0, 0, 0, 0.5); }
 .piece.black { color: #161b22; text-shadow: 0 0 1px rgba(255, 255, 255, 0.6), 0 1px 2px rgba(0, 0, 0, 0.4); }
 
-.heat { position: absolute; inset: 0; background: var(--accent); }
+/* Detection: a filled disc where a piece appeared, a ring where one vanished, dashed if its base is hidden */
+.blob { position: absolute; width: 56%; height: 56%; border-radius: 50%; border: 3px solid; box-sizing: border-box; }
+.blob.white { border-color: #fff; }
+.blob.black { border-color: #161b22; }
+.blob.appeared.white { background: #fff; }
+.blob.appeared.black { background: #161b22; }
+.blob.hidden { border-style: dashed; }
 
 /* Sides: tint by brightness change from the empty board */
 .board.sides { position: relative; }

@@ -30,15 +30,15 @@
         </figure>
         <figure>
           <div id="sides-board" class="board small sides"></div>
-          <figcaption id="sides-caption">Sides</figcaption>
+          <figcaption>Sides: how much each square got brighter or darker than on the empty board, read before each game to find your color</figcaption>
         </figure>
         <figure>
           <div id="changes-board" class="board small"></div>
-          <figcaption id="changes-caption">Detection: how much of each square changed</figcaption>
+          <figcaption>Detection: pieces that appeared (filled) and vanished (hollow) since the last confirmed position, squares the move changes outlined</figcaption>
         </figure>
         <figure>
           <div id="recognition-board" class="board small"></div>
-          <figcaption id="recognition-caption">Recognition</figcaption>
+          <figcaption>Recognition: the piece each square looks like, % when unsure, faded while something moves</figcaption>
         </figure>
       </div>
     </section>
@@ -48,8 +48,8 @@
       <div class="feeds">
         <figure class="feed offline"><img id="feed-board" alt=""><figcaption>Board camera (robot's view)</figcaption></figure>
         <figure class="feed offline"><img id="feed-top-down" alt=""><figcaption>Top-down view (robot's view)</figcaption></figure>
-        <figure class="feed offline"><img id="feed-footprints" alt=""><figcaption>Footprints: where the pieces should appear (robot's view)</figcaption></figure>
-        <figure class="feed offline"><img id="feed-detection" alt=""><figcaption>Detection: changed pixels in red, what the move explains in green</figcaption></figure>
+        <figure class="feed offline"><img id="feed-masks" alt=""><figcaption>Masks: pixels taken for white pieces in cyan, for black pieces in magenta, searched area outlined (robot's view)</figcaption></figure>
+        <figure class="feed offline"><img id="feed-detection" alt=""><figcaption>Detection: pieces that appeared in green, vanished in red, each base with its square, ? if hidden (robot's view)</figcaption></figure>
         <figure class="feed offline"><img id="feed-wrist" alt=""><figcaption>Wrist camera</figcaption></figure>
       </div>
     </section>
