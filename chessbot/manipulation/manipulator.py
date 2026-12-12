@@ -1,9 +1,8 @@
 """
 Plays moves on the physical board with the arm.
 
-A chess move becomes a list of pick-and-places (captures, castling, en passant and promotions need more
-than one), then the arm performs them. For now the arm is not connected: the actions are only logged,
-and they are done by hand.
+A move becomes a list of pick-and-places, then the arm performs them.
+The arm is not connected yet: the actions are only logged and done by hand.
 """
 
 import logging
@@ -12,12 +11,12 @@ import chess
 
 log = logging.getLogger(__name__)
 
-OUT = "out"  # off-board area where captured pieces are dropped
-RESERVE = "reserve"  # off-board spot holding a spare queen for promotions
+OUT = "out"  # where captured pieces go
+RESERVE = "reserve"  # spare queen for promotions
 
 
 def plan(board, move):
-    # The (from, to) pick-and-places of a move, board is the position before the move
+    # (from, to) pick-and-places of a move, board is the position before it
     frm = chess.square_name(move.from_square)
     to = chess.square_name(move.to_square)
     actions = []
@@ -47,14 +46,14 @@ def plan(board, move):
 class Manipulator:
 
     def __init__(self, board, wrist_camera=None):
-        self.board = board  # only read: the game loop pushes the move once it is played
-        self.wrist_camera = wrist_camera  # None while it is not connected
+        self.board = board  # read only, the game loop pushes the moves
+        self.wrist_camera = wrist_camera  # None if not connected
 
     def play(self, move):
-        # Play a move on the physical board, the game board must still be at the position before it
+        # Play a move on the real board, before it is pushed on the game board
         for frm, to in plan(self.board, move):
             self.pick_and_place(frm, to)
 
     def pick_and_place(self, frm, to):
-        # Placeholder for the real arm: for now the move is done by hand
+        # TODO real arm, for now the move is done by hand
         log.info("ROBOT (by hand for now): pick %s -> place %s", frm, to)

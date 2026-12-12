@@ -1,11 +1,10 @@
 """
-A live OpenCV camera.
+Live OpenCV camera.
 
-It gives frames in two ways:
-- grab(): a frame newer than the last one grab() returned, for the one consumer that must not see a frame twice (vision)
-- latest(): the last frame, right away, for anyone who just wants to look (the dashboard)
+- grab(): waits for a frame newer than the last grab(), for the vision
+- latest(): the last frame right away, for the dashboard
 
-Frames are shared between consumers: never modify one, make a copy.
+Frames are shared, copy them before modifying.
 """
 
 import atexit
@@ -18,39 +17,37 @@ from chessbot import config
 
 log = logging.getLogger(__name__)
 
-# Clockwise rotations, in degrees, to the OpenCV flag that does them
+# Clockwise degrees to OpenCV flag
 ROTATIONS = {0: None, 90: cv2.ROTATE_90_CLOCKWISE, 180: cv2.ROTATE_180, 270: cv2.ROTATE_90_COUNTERCLOCKWISE}
 
 
 class Camera:
     """
-    A live camera. A background thread keeps reading it, so the driver buffer never holds old frames
-    and the latest one is always available
+    A background thread keeps reading, so frames are never stale
     """
 
     def __init__(self, index, rotation=0, timeout=5):
         self.index = index
-        self.rotation = ROTATIONS[rotation]  # every frame is turned clockwise by rotation degrees: 0, 90, 180 or 270
-        self.timeout = timeout  # seconds without a new frame before grab() gives up
+        self.rotation = ROTATIONS[rotation]  # clockwise, 0, 90, 180 or 270
+        self.timeout = timeout  # seconds grab() waits for a frame
         self.cap = cv2.VideoCapture(index)
         if not self.cap.isOpened():
             raise RuntimeError(f"Cannot open camera {index}")
-        self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, config.CAMERA_WIDTH)  # ignored if the camera does not support it
+        self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, config.CAMERA_WIDTH)  # ignored if not supported
         self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, config.CAMERA_HEIGHT)
-        for _ in range(30):  # let auto exposure and white balance settle
+        for _ in range(30):  # let auto exposure settle
             self.cap.read()
 
         self.frame = None
-        self.count = 0  # frames read so far
-        self.grabbed = 0  # count of the last frame grab() returned
-        self.error = None  # set by the reading thread if the camera stops working
+        self.count = 0  # frames read
+        self.grabbed = 0  # count of the last grabbed frame
+        self.error = None  # set if the camera stops working
         self.new_frame = threading.Condition()
         self.closing = False
         self.thread = threading.Thread(target=self.read_frames, daemon=True)
         self.thread.start()
 
-        # A thread still inside cap.read() when Python exits aborts the program ("FATAL: exception not
-        # rethrown"): stop it first. atexit runs before Python shuts the threads down
+        # Stop the thread before exit, or cap.read() crashes with "FATAL: exception not rethrown"
         atexit.register(self.close)
         log.info("Camera %s open", index)
 
@@ -68,17 +65,17 @@ class Camera:
                 self.new_frame.notify_all()
 
     def close(self):
-        # Stops the reading thread and releases the camera, safe to call more than once
+        # Stop the thread and release the camera, can be called twice
         self.closing = True
         self.thread.join(timeout=self.timeout)
         self.cap.release()
 
     def latest(self):
-        # The last frame read, None before the first one
+        # Last frame, None before the first one
         return self.frame
 
     def grab(self):
-        # A frame newer than the one the previous call returned, waits for it if needed
+        # Wait for a frame newer than the last call's
         with self.new_frame:
             if not self.new_frame.wait_for(lambda: self.count > self.grabbed or self.error, self.timeout):
                 raise RuntimeError(f"No frame from camera {self.index} for {self.timeout} s")

@@ -26,7 +26,7 @@
       <div class="vision-boards">
         <figure>
           <img id="calibration" class="board small calibration" alt="">
-          <figcaption>Calibration: top-down view obtained with homography</figcaption>
+          <figcaption>Calibration: the empty board seen from above, robot's view</figcaption>
         </figure>
         <figure>
           <div id="sides-board" class="board small sides"></div>
@@ -34,7 +34,7 @@
         </figure>
         <figure>
           <div id="changes-board" class="board small"></div>
-          <figcaption>Detection: changes since the last confirmed position</figcaption>
+          <figcaption id="changes-caption">Detection: how much of each square changed</figcaption>
         </figure>
         <figure>
           <div id="recognition-board" class="board small"></div>
@@ -46,8 +46,10 @@
     <section class="card cameras">
       <h2>Cameras</h2>
       <div class="feeds">
-        <figure class="feed offline"><img id="feed-board" alt=""><figcaption>Board camera</figcaption></figure>
-        <figure class="feed offline"><img id="feed-top-down" alt=""><figcaption>Top-down view</figcaption></figure>
+        <figure class="feed offline"><img id="feed-board" alt=""><figcaption>Board camera (robot's view)</figcaption></figure>
+        <figure class="feed offline"><img id="feed-top-down" alt=""><figcaption>Top-down view (robot's view)</figcaption></figure>
+        <figure class="feed offline"><img id="feed-footprints" alt=""><figcaption>Footprints: where the pieces should appear (robot's view)</figcaption></figure>
+        <figure class="feed offline"><img id="feed-detection" alt=""><figcaption>Detection: changed pixels in red, what the move explains in green</figcaption></figure>
         <figure class="feed offline"><img id="feed-wrist" alt=""><figcaption>Wrist camera</figcaption></figure>
       </div>
     </section>

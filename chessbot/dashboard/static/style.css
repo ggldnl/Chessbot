@@ -34,7 +34,7 @@ header {
 .status { color: var(--muted); }
 .status.lost { color: var(--bad); }
 
-/* Landscape: the game on the left, vision, cameras and logs stacked on the right */
+/* Landscape: game on the left, the rest on the right */
 main {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
@@ -51,7 +51,7 @@ main {
 .cameras { grid-area: cameras; }
 .logs { grid-area: logs; }
 
-/* Portrait or narrow screens: one card under the other */
+/* Portrait or narrow screens */
 @media (orientation: portrait), (max-width: 1060px) {
   main {
     grid-template-columns: minmax(0, 1fr);
@@ -131,7 +131,7 @@ figcaption { margin-top: 6px; font-size: 12px; color: var(--muted); }
 
 .heat { position: absolute; inset: 0; background: var(--accent); }
 
-/* Sides: each square tinted by how much brighter (white) or darker (black) it is than the empty board */
+/* Sides: tint by brightness change from the empty board */
 .board.sides { position: relative; }
 .tint { position: absolute; inset: 0; }
 .side-label {
@@ -234,6 +234,7 @@ figcaption { margin-top: 6px; font-size: 12px; color: var(--muted); }
 .log-lines {
   height: 260px;
   overflow-y: auto;
+  overflow-anchor: none;  /* scroll position is handled in drawLogs */
   padding: 8px 10px;
   border-radius: 8px;
   background: var(--bg);

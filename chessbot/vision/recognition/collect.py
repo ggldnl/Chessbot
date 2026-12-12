@@ -1,9 +1,9 @@
 """
 Collects labelled square images to train the piece recognizer.
 
-Set up the position shown (in the terminal and on the dashboard), press Enter, and the camera takes a few pictures: every square is saved in data/pieces/<label>/ (DATASET_DIR), labelled with the piece the position has there. No manual labelling.
+Set up the position shown, press Enter, and every square of a few frames is saved in DATASET_DIR/<label>/.
 
-While it records, move the lights a bit or nudge the pieces within their squares: the more variety, the better the recognizer. Use many positions: every piece should appear on both light and dark squares, and next to tall pieces.
+Vary the light and nudge the pieces while it records. Use many positions, with pieces on light and dark squares.
 
 Usage:
     python -m chessbot.vision.recognition.collect                  # starting position
@@ -29,7 +29,7 @@ from chessbot.vision.recognition.dataset import label_of, square_images
 
 
 def random_position(n, color=None):
-    # n pieces taken from a full set (only color's pieces if given), on random squares
+    # n random pieces of a full set (only color's if given) on random squares
     pieces = [chess.Piece.from_symbol(s) for s in "KQRRBBNNPPPPPPPPkqrrbbnnpppppppp"]
     if color is not None:
         pieces = [piece for piece in pieces if piece.color == color]
@@ -40,7 +40,7 @@ def random_position(n, color=None):
 
 
 def remove_color(board, color):
-    # Takes the pieces of color off the board
+    # Remove the pieces of color
     for square, piece in board.piece_map().items():
         if piece.color == color:
             board.remove_piece_at(square)
@@ -56,7 +56,7 @@ def main():
     parser.add_argument("--frames", type=int, default=20)
     args = parser.parse_args()
 
-    color = chess.WHITE if args.white else chess.BLACK if args.black else None  # None: both colors
+    color = chess.WHITE if args.white else chess.BLACK if args.black else None  # None for both
     if args.random > (16 if color is not None else 32):
         parser.error("--random: not that many pieces in the set")
 

@@ -1,9 +1,8 @@
 """
-The game board: the single source of truth of the game, shared by every block.
+The game board, the single source of truth shared by every block.
 
-Only the game loop (or the testbench) changes it. The other blocks hold a reference and only read it:
-vision and manipulation from the same thread as the game loop, the dashboard from its own thread,
-through snapshot().
+Only the game loop (or the testbench) changes it, the others only read it.
+The dashboard reads it from its own thread through snapshot().
 """
 
 import threading
@@ -13,11 +12,11 @@ import chess
 
 class GameBoard(chess.Board):
     """
-    A python-chess board that can be read from another thread while the game loop changes it.
+    python-chess board that can be read safely from another thread.
     """
 
     def __init__(self, *args, **kwargs):
-        self.lock = threading.RLock()  # created first: chess.Board.__init__ already calls reset()
+        self.lock = threading.RLock()  # before super().__init__, which calls reset()
         super().__init__(*args, **kwargs)
 
     def push(self, move):
@@ -33,6 +32,6 @@ class GameBoard(chess.Board):
             super().reset()
 
     def snapshot(self):
-        # A copy to read from another thread
+        # Copy for other threads
         with self.lock:
             return self.copy()

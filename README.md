@@ -74,20 +74,20 @@ Every game is played with the color set up on our side of the board, as the visi
 
 A camera above the board, and two methods working together:
 
-- **Change detection** compares top-down views of the board square by square. Between consecutive frames it tells if something is moving (a hand, a piece, the arm); against the last confirmed position it tells which squares changed.
+- **Change detection** compares camera frames pixel by pixel. Between consecutive frames it tells if something is moving (a hand, a piece, the arm); against the last confirmed position it tells which pixels changed, and checks them against the footprints of the pieces a move would shift.
 - **Piece recognition**: a MobileNetV3-small classifies each square as empty or as one of the 12 pieces. It's trained on pictures of our own board and pieces, labelled automatically: we set up a known position, and the labels come from the position itself.
 
-The board is located once, empty, with OpenCV's chessboard corner detection: this gives a homography from the camera image to a top-down view of the board, where every square is a fixed box. Change detection works on this view.
+The board is located once, empty, with OpenCV's chessboard corner detection: this gives a homography from the camera image to a top-down view of the board, where every square is a fixed box. Pieces stick out of the board plane, so a piece covers the squares behind it in this view: change detection works on the camera image instead, with the footprint of each piece (where it appears in the image, from the camera model and the piece heights).
 
-The top-down view only fits the board plane: pieces stick out of it, and the warp stretches them away from the camera. So the calibration also derives the camera model (focal length, position and orientation of the camera) from the homography, which tells where the top of a piece standing on any square appears in the image. For each square, the recognizer gets a strip of the camera image laid along the piece standing there, turned so that the piece stands upright with its base at the bottom, and scaled so that a square always has the same size: near the camera or far from it, every square gives the same kind of picture. The only thing to measure is the height of the king. The study behind this is in `chessbot/notebooks/upright_crops.ipynb`.
+The top-down view only fits the board plane: pieces stick out of it, and the warp stretches them away from the camera. So the calibration also derives the camera model (focal length, position and orientation of the camera) from the homography, which tells where the top of a piece standing on any square appears in the image. For each square, the recognizer gets a strip of the camera image laid along the piece standing there, turned so that the piece stands upright with its base at the bottom, and scaled so that a square always has the same size: near the camera or far from it, every square gives the same kind of picture. The only things to measure are the piece heights and the square side (see Calibration). The study behind this is in `chessbot/notebooks/upright_crops.ipynb`.
 
-The camera watches the board continuously. When nothing has moved for 1.5 seconds the board is *settled*, and the matcher looks for the legal move that explains it: the squares that changed must be exactly the ones the move touches (detection), and the recognized pieces must match the position after the move (recognition). A piece held in the hand, a hand resting on the board, two pieces swapped by mistake: none of them is a legal move, so nothing is sent to the online match and the squares that look wrong are reported. Captures, castling, en passant and promotions need no special handling.
+The camera watches the board continuously. When nothing has moved for 1.5 seconds the board is *settled*, and the matcher looks for the legal move that explains it: the footprints of the pieces it moves must explain the changed pixels, and those pieces must have changed where the camera can see them (detection), and the recognized pieces must match the position after the move (recognition). A piece held in the hand, a hand resting on the board, two pieces swapped by mistake: none of them is a legal move, so nothing is sent to the online match and the squares that look wrong are reported. Captures, castling, en passant and promotions need no special handling.
 
 The robot's moves are checked the same way: their squares must change and the pieces must match. If we reply before the board settles after the robot's move, both moves are confirmed together.
 
 Both methods are always used, since each covers what the other misses: detection cannot tell pieces apart (two pieces of the same color swapped, the piece chosen for a promotion), while recognition cannot tell when a hand is still moving, and a single misread square could look like a move. So the game and the testbench need a trained model.
 
-The checkerboard is symmetric, so the calibration cannot tell the white side from the black side by itself: it names the squares as if white were on our side. Before each game a third method, **sides**, reads which color is really there. Compared with the empty board saved by the calibration, a white piece makes the board brighter where it stands on a dark square, and a black piece makes it darker where it stands on a light one. Each half of the board has as many light squares as dark ones, so the half that turned brighter holds the white pieces. Comparing the two halves with each other keeps out the light of the room and the exposure of the camera. The game is started with the color on our side, and from then on the squares are named as in the game: with black on our side, h8 is where the calibration has a1.
+The checkerboard is symmetric, so the calibration cannot tell the white side from the black side by itself: it names the squares as if white were on our side. The top-down view keeps the orientation of the camera image, with the robot's side at the bottom, so a1 is at its top right. Before each game a third method, **sides**, reads which color is really there. Compared with the empty board saved by the calibration, a white piece makes the board brighter where it stands on a dark square, and a black piece makes it darker where it stands on a light one. Each half of the board has as many light squares as dark ones, so the half that turned brighter holds the white pieces. Comparing the two halves with each other keeps out the light of the room and the exposure of the camera. The game is started with the color on our side, and from then on the squares are named as in the game: with black on our side, h8 is where the calibration has a1.
 
 ## 🚀 Getting started
 
@@ -132,19 +132,19 @@ All the settings are in `chessbot/config.py`, starting from the cameras to use (
 
 ### Calibration
 
-Measure the height of the king and the side of a square, and set their ratio in `config.py` (`KING_HEIGHT`). Then, with the board empty and the camera in its final position:
+Measure the side of a square and, for each piece, its height and the height where the gripper holds it, and set them in `config.py` (`SQUARE_SIZE`, `PIECES`). Then, with the board empty and the camera in its final position:
 
 ```bash
 python -m chessbot.vision.calibration.calibrate
 ```
 
-Open `chessbot/vision/calibration/data/calibration_preview.png`: the squares a1-h1 must be on our side of the board, at the bottom of the image. If they are on the opposite side, run it again with `--flip`. The calibration must be repeated every time the camera or the board move.
+Open `chessbot/vision/calibration/data/calibration_preview.png`: the grid must lie on the squares, oriented as the camera image (the robot's side at the bottom), with a1-h1 at the top, on our side. The orientation is found automatically. The calibration must be repeated every time the camera or the board move.
 
 The calibration also prints the camera model: the focal length with the field of view it gives, and where the camera is. The focal length is estimated from the board, which fails when the camera looks at it almost straight on: then set `CAMERA_FOCAL_PX` in `config.py`. To check the model, put some kings on the board and run `chessbot/notebooks/upright_crops.ipynb` up to step 4: the posts drawn on the camera image must end at the top of the kings.
 
 ### Dashboard
 
-The dashboard starts together with the game and with every vision tool below: open `http://<pi address>:8000` from a browser on the same network. It shows the board as python-chess sees it (the single source of truth), the clocks, the colors read on the two sides of the board, the changes and the recognized pieces with their confidence, the camera feeds and, in the future, the wrist camera. Every board is shown from our side, with the squares named after the color we play.
+The dashboard starts together with the game and with every vision tool below: open `http://<pi address>:8000` from a browser on the same network. It shows the board as python-chess sees it (the single source of truth), the clocks, the colors read on the two sides of the board, the changes and the recognized pieces with their confidence, the camera feeds with the footprints where the pieces should appear and, in the future, the wrist camera. Every board is shown from our side, with the squares named after the color we play. The images are never turned: the camera feeds and the top-down views are shown from the robot's side, exactly as the vision gets them.
 
 ### Piece recognition
 

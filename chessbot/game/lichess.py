@@ -1,11 +1,9 @@
 """
-Lichess client for the Board API: starts a game with the color we have on our side of the board,
-follows it in the background, sends our moves.
+Lichess Board API client: starts a game with our color, follows it in the background and sends our moves.
 
-Lichess keeps the colors of each account balanced: after a few more games against random opponents with one
-color than with the other, a seek for that color is refused, with a message that tells which color to play.
+Lichess balances the colors of each account, so a seek for a color can be refused (the reason is logged).
 
-Needs a token with the board:play and bot:play scopes, in config.py or in the LICHESS_TOKEN environment variable.
+Needs a token with the board:play and bot:play scopes, in config.py or in LICHESS_TOKEN.
 """
 
 import datetime
@@ -23,7 +21,7 @@ log = logging.getLogger(__name__)
 
 
 def seconds(value):
-    # Lichess clocks arrive in milliseconds, berserk sometimes converts them to timedelta
+    # Lichess sends milliseconds, berserk sometimes gives a timedelta
     if isinstance(value, datetime.timedelta):
         return value.total_seconds()
     return value / 1000
@@ -47,22 +45,22 @@ class Lichess:
         self.minutes = minutes
         self.increment = increment
         self.rated = rated
-        self.computer_level = computer_level if opponent == "computer" else None  # None: a human opponent
+        self.computer_level = computer_level if opponent == "computer" else None  # None against a human
         self.game_id = None
-        self.color = None  # our color, once the game starts
-        self.started = {}  # {game id: our color} of the games the event stream announced
-        self.events = threading.Condition()  # notified every time a game is announced
+        self.color = None  # our color once the game starts
+        self.started = {}  # {game id: our color} of the announced games
+        self.events = threading.Condition()  # notified when a game is announced
 
-        # The game as Lichess last sent it, kept up to date by the background thread
-        self.moves = []  # all the moves of the game, as chess.Move
-        self.status = None  # "started", "mate", "resign", "outoftime", ..., None before the game starts
-        self.ended = False  # the game ended on Lichess
-        self.clocks = None  # for the dashboard: {"white": seconds, "black": seconds, "running": bool, "at": time received}
-        self.changed = threading.Condition()  # notified every time Lichess sends something new
+        # Game state, updated by the background thread
+        self.moves = []  # list of chess.Move
+        self.status = None  # "started", "mate", "resign", ..., None before the game
+        self.ended = False  # game ended on Lichess
+        self.clocks = None  # for the dashboard
+        self.changed = threading.Condition()  # notified on every update
         threading.Thread(target=self.read_events, daemon=True).start()
 
     def read_events(self):
-        # Background thread: the games of the account. On connection Lichess announces the games in progress, then every new one
+        # Background thread, gets the games in progress and every new one
         while True:
             try:
                 for event in self.client.board.stream_incoming_events():
@@ -75,13 +73,13 @@ class Lichess:
             time.sleep(5)
 
     def known_games(self):
-        # The games announced so far and those in progress, which the event stream may not have announced yet
+        # Games already announced or in progress
         ongoing = {game["gameId"] for game in self.client.games.get_ongoing(count=50)}
         with self.events:
             return self.started.keys() | ongoing
 
     def wait_for_new_game(self, known, timeout=None):
-        # The id of the first game announced that is not in known, None if none comes within timeout seconds
+        # First new game id not in known, None after timeout
         with self.events:
             self.events.wait_for(lambda: self.started.keys() - known, timeout)
             new = self.started.keys() - known
@@ -89,9 +87,8 @@ class Lichess:
 
     def start_game(self, color):
         """
-        Start a game where we play color, return False if Lichess refuses it (the reason is logged).
-        Against the computer the challenge starts the game right away, and it is not rated. Against a human
-        the seek blocks until someone accepts it, and is made again when it expires
+        Start a game playing color, False if Lichess refuses it.
+        Against the computer it starts right away, against a human it waits for someone to accept
         """
         self.moves, self.status, self.ended, self.clocks, self.color, self.game_id = [], None, False, None, None, None
         known = self.known_games()
@@ -107,7 +104,7 @@ class Lichess:
                     reason = error.cause.get("error") if isinstance(error.cause, dict) else None
                     log.warning("Lichess refused the game: %s", reason or error.message)
                     return False
-                game_id = self.wait_for_new_game(known, timeout=10)  # None: the seek expired
+                game_id = self.wait_for_new_game(known, timeout=10)  # None if the seek expired
         else:
             log.info("Challenging the computer, level %d, playing %s", self.computer_level, chess.COLOR_NAMES[color])
             self.client.challenges.create_ai(
@@ -123,7 +120,7 @@ class Lichess:
         return True
 
     def abandon(self):
-        # End the game in progress, if any: aborted while it still can be, resigned otherwise
+        # Abort the current game if possible, resign otherwise
         if self.game_id is None or self.ended:
             return
         try:
@@ -137,7 +134,7 @@ class Lichess:
             log.exception("Could not abandon the game, end it on https://lichess.org/%s", self.game_id)
 
     def read_game(self):
-        # Background thread: keeps moves, status and clocks as Lichess sends them
+        # Background thread, updates moves, status and clocks
         for event in self.client.board.stream_game_state(self.game_id):
             if event["type"] == "gameFull":
                 event = event["state"]
@@ -156,11 +153,11 @@ class Lichess:
                 self.changed.notify_all()
 
     def game_over(self):
-        # The game ended on Lichess and its last move is on the game board too: the robot may still have to play it
+        # Game ended and its last move is on the board too
         return self.ended and len(self.board.move_stack) >= len(self.moves)
 
     def wait_for_opponent_move(self):
-        # The opponent's next move, waits until Lichess sends it. None if the game ends first
+        # Wait for the opponent's move, None if the game ends first
         with self.changed:
             self.changed.wait_for(lambda: len(self.moves) > len(self.board.move_stack) or self.ended)
             played = self.board.move_stack
@@ -171,7 +168,7 @@ class Lichess:
             return None
 
     def make_move(self, move):
-        # Send our move, before the game loop pushes it: it must be legal on the game board
+        # Send our move before the game loop pushes it
         if move not in self.board.legal_moves:
             raise ValueError(f"{move.uci()} is not legal in {self.board.fen()}")
         self.client.board.make_move(self.game_id, move.uci())

@@ -1,8 +1,6 @@
 """
-Trains the piece recognizer on the images collected with vision.recognition.collect.
-
-Fine-tunes a MobileNetV3-small pretrained on ImageNet. Run it on the PC (a GPU helps but is not
-needed), then copy the model file to the Pi. Epochs and the rest are in config.py.
+Trains the piece recognizer on the collected images, fine-tuning a MobileNetV3-small.
+Run it on the PC, then copy the model file to the Pi. Settings in config.py.
 
 Usage:
     python -m chessbot.vision.recognition.train
@@ -20,7 +18,7 @@ from chessbot.vision.recognition.model import MEAN, STD, make_model
 def main():
     device = "cuda" if torch.cuda.is_available() else "cpu"
 
-    # Same images twice: with random changes for training, untouched for validation
+    # Augmented for training, plain for validation
     augment = transforms.Compose([
         transforms.ColorJitter(brightness=0.3, contrast=0.3, saturation=0.3, hue=0.05),
         transforms.RandomAffine(degrees=5, translate=(0.05, 0.05), scale=(0.95, 1.05)),
