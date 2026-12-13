@@ -22,7 +22,7 @@ between the edge seen and the piece in front, and the piece stands about at the 
 vanished piece hidden like that needn't be a move: a piece arriving in front hides one that stays. If no
 piece appeared at all, it must be one.
 
-Frames are shrunk by DETECTION_SCALE first. Areas are in squares (the mean area of a square in the image),
+Frames are shrunk by DETECTION_SCALE first, and averaged over time against the camera noise (see vision.py). Areas are in squares (the mean area of a square in the image),
 distances on the board plane in squares too.
 """
 
@@ -227,10 +227,25 @@ class Detector:
         k = 2 * config.SLIVER_PX + 1
         return cv2.morphologyEx(diff, cv2.MORPH_OPEN, np.ones((k, k), np.uint8)).astype(bool)
 
-    def is_moving(self, previous, current):
-        # previous, current: masks of consecutive frames
-        moved = sum(self.area(self.difference(previous[c], current[c]) | self.difference(current[c], previous[c])) for c in chess.COLORS)
-        return moved > config.MOTION_AREA
+    @staticmethod
+    def gray(image):
+        # Blurred grayscale of a shrunk frame, for motion
+        return cv2.GaussianBlur(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY), (5, 5), 0)
+
+    def is_moving(self, still, current):
+        """
+        still: gray() of the board while nothing moved, current: gray() of a new frame.
+        Brightness, not the piece masks: pixels near the edge of a color range flicker with the camera noise,
+        while a hand, a piece or the arm moving changes the brightness a lot. The change of the whole view
+        (exposure) is taken out first. Only the board counts: whatever moves to play crosses it, while the
+        player behind it moves all the time
+        """
+
+        diff = current.astype(np.int16) - still.astype(np.int16)
+        diff -= np.int16(np.median(diff[self.on_board]))
+        changed = ((np.abs(diff) > config.MOTION_LEVEL) & self.on_board).astype(np.uint8)
+        changed = cv2.morphologyEx(changed, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))  # drop isolated pixels
+        return self.area(changed) > config.MOTION_AREA
 
     def to_board(self, points):
         # Shrunk frame points (n, 2) to top-down pixels

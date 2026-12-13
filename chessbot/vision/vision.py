@@ -1,8 +1,9 @@
 """
 Watches the board with the top camera: our color before a game, the moves during it.
 
-Each step() looks at one frame:
-1. mask the pieces by color, and compare with the previous frame's masks to see if something is moving
+Each step() looks at the camera frames since the last one:
+1. average the frames since nothing moved, against the camera noise, and mask the pieces by color on the
+   average. A frame whose brightness differs from the average means something is moving: it starts over
 2. once nothing moved for SETTLE_SECONDS, compare the masks with the reference ones to see which pieces
    appeared and vanished, and recognize the pieces
 3. the matcher finds the legal move that explains both
@@ -21,9 +22,11 @@ When the board looks wrong for a while it says so on the status line, then puts 
 
 import logging
 import time
+from collections import deque
 from dataclasses import dataclass, field
 
 import chess
+import numpy as np
 
 from chessbot import config, status
 from chessbot.vision.board import game_square
@@ -40,7 +43,7 @@ log = logging.getLogger(__name__)
 @dataclass
 class Result:
     frame: object = None  # the camera image
-    image: object = None  # the shrunk frame the detection masks
+    image: object = None  # the denoised shrunk frame the detection masks
     masks: dict = None  # {color: mask of its pieces}
     changes: object = None  # pieces that appeared and vanished since the reference
     fit: object = None  # detection fit of the move found or of no move, only when settled
@@ -57,6 +60,33 @@ def describe(result):
     return ", ".join(f"{chess.square_name(sq)} should be {label_of(result.expected.piece_at(sq)).replace('_', ' ')}" for sq in result.wrong)
 
 
+class Average:
+    """
+    Average of the frames since nothing moved, of the last DENOISE_SECONDS at most.
+    The camera noise flips the pixels near the edges of the color ranges from frame to frame: averaging n frames
+    divides it by the square root of n, and blurs nothing as long as nothing moves
+    """
+
+    def __init__(self):
+        self.frames = deque()  # (time, frame)
+        self.sum = None  # of the frames, float32: exact for whole values
+
+    def reset(self):
+        self.frames.clear()
+        self.sum = None
+
+    def add(self, frame, now):
+        if self.sum is None:
+            self.sum = np.zeros(frame.shape, np.float32)
+        self.frames.append((now, frame))
+        self.sum += frame
+        while self.frames[0][0] < now - config.DENOISE_SECONDS:
+            self.sum -= self.frames.popleft()[1]
+
+    def mean(self):
+        return np.round(self.sum / len(self.frames)).astype(np.uint8)
+
+
 class Vision:
 
     def __init__(self, board, camera, model_file=config.MODEL_FILE):
@@ -69,7 +99,8 @@ class Vision:
         self.sides = None  # last sides reading
         self.detector = None  # made on the first frame, it needs its size
         self.reference = None  # masks of the last settled frame that matched the board
-        self.previous = None  # masks of the previous frame, for motion
+        self.average = Average()  # shrunk frames since nothing moved
+        self.still = None  # gray copy of their average, for motion
         self.last_motion = time.time()
         self.moving = True  # something moved within SETTLE_SECONDS, for the logs
         self.next_step = 0  # time of the next step
@@ -87,23 +118,33 @@ class Vision:
         return self.in_game(square_images(frame, self.calibration))
 
     def grab(self):
-        # Camera frame, its shrunk copy for the detection and the piece masks
-        frame = self.camera.grab()
+        """
+        Last camera frame, the denoised shrunk frame for the detection and its piece masks.
+        Every new camera frame is compared with the average: if it differs, something moved and the average
+        starts over from it
+        """
+
+        frames = self.camera.grab_all()
         if self.detector is None:
-            self.detector = Detector(self.calibration, frame.shape)
+            self.detector = Detector(self.calibration, frames[-1].shape)
             self.side_reader = SideReader(self.detector.H)
-        image = self.detector.shrink(frame)
-        return frame, image, self.detector.masks(image)
+        now = time.time()
+        for frame in frames:
+            small = self.detector.shrink(frame)
+            if self.still is None or self.detector.is_moving(self.still, self.detector.gray(small)):
+                self.average.reset()
+                self.last_motion = now
+            self.average.add(small, now)
+            image = self.average.mean()
+            self.still = self.detector.gray(image)
+        return frames[-1], image, self.detector.masks(image)
 
     def look(self):
-        # Next frame at VISION_FPS, its shrunk copy, masks and seconds settled (negative if not yet)
+        # Next step at VISION_FPS: last camera frame, denoised shrunk frame, masks and seconds settled (negative if not yet)
         time.sleep(max(0, self.next_step - time.time()))
         self.next_step = time.time() + 1 / config.VISION_FPS
 
         frame, image, masks = self.grab()
-        if self.previous is None or self.detector.is_moving(self.previous, masks):
-            self.last_motion = time.time()
-        self.previous = masks
         settled_for = time.time() - self.last_motion - config.SETTLE_SECONDS
         if self.moving != (settled_for < 0):
             self.moving = settled_for < 0
@@ -133,7 +174,6 @@ class Vision:
     def start(self):
         # Start watching, the current frame becomes the reference
         _, _, self.reference = self.grab()
-        self.previous = self.reference
         self.last_motion = time.time()
         self.early_move = None
         self.last = None

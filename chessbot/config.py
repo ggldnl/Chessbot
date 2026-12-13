@@ -55,8 +55,10 @@ PIECE_COLORS = {
 # Areas are in squares (the mean area of a square in the image), distances on the board in squares
 DETECTION_SCALE = 0.5  # frames are shrunk by this before masking them
 SLIVER_PX = 2  # mask changes thinner than twice this, in shrunk pixels, are pieces that barely moved
-MOTION_AREA = 0.1  # mask change between consecutive frames above which something is moving
-MIN_BLOB_AREA = 0.1  # smaller blobs of appeared or vanished pixels are noise
+DENOISE_SECONDS = 2  # camera frames of this long are averaged while nothing moves, against the camera noise
+MOTION_LEVEL = 25  # brightness change (0-255) of a pixel from the still board that counts as moving
+MOTION_AREA = 0.1  # area of the board changed above which something is moving
+MIN_BLOB_AREA = 0.15  # smaller blobs of appeared or vanished pixels are noise
 BASE_RADIUS = 0.3  # radius of the pieces' bases: the camera sees the front edge, the centre is this behind it
 
 # Sides
