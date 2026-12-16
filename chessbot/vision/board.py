@@ -1,9 +1,12 @@
 """
-Board geometry in the top-down view given by the calibration homography.
+Board geometry and piece labels.
 
-The view keeps the camera orientation: robot's side at the bottom, human's side at the top.
-Squares are SQUARE_PX wide and named as if white were on the human's side (a1 top-right, h8 bottom-left).
-Use game_square() to get the names when black is on the human's side.
+The board frame has its origin at the centre of the board, x from file a to h, y from rank 1 to 8, z up, in
+metres: the arm uses the same one. Squares are named as if white were on the human's side, since the
+calibration cannot tell the two sides apart. Use game_square() to get the names when black is on the human's side.
+
+The top-down view keeps the camera orientation: robot's side at the bottom, human's side at the top, so a1 is
+at the top right. Its squares are SQUARE_PX wide.
 """
 
 import chess
@@ -15,9 +18,29 @@ from chessbot import config
 SQUARE_PX = 64
 BOARD_PX = 8 * SQUARE_PX
 
-# Rotations of the top-down view, to apply on a homography
-ROT90 = np.array([[0, 1, 0], [-1, 0, BOARD_PX], [0, 0, 1]], np.float64)
-ROT180 = np.array([[-1, 0, BOARD_PX], [0, -1, BOARD_PX], [0, 0, 1]], np.float64)
+
+def label_of(piece):
+    # "empty", "white_pawn", ..., "black_king"
+    if piece is None:
+        return "empty"
+    return f"{chess.COLOR_NAMES[piece.color]}_{chess.piece_name(piece.piece_type)}"
+
+
+def piece_of(label):
+    # The python-chess piece of a label, None for "empty"
+    if label == "empty":
+        return None
+    color, name = label.split("_")
+    return chess.Piece(chess.PIECE_NAMES.index(name), chess.COLOR_NAMES.index(color))
+
+
+# All 13 labels: empty, then the white pieces and the black ones from pawn to king
+LABELS = [label_of(None)] + [label_of(chess.Piece(t, c)) for c in (chess.WHITE, chess.BLACK) for t in chess.PIECE_TYPES]
+
+
+def square_center(square):
+    # Centre of a square in the board frame, (x, y) in metres
+    return (chess.square_file(square) - 3.5) * config.SQUARE_SIZE, (chess.square_rank(square) - 3.5) * config.SQUARE_SIZE
 
 
 def square_origin(square):
@@ -25,53 +48,26 @@ def square_origin(square):
     return (7 - chess.square_file(square)) * SQUARE_PX, chess.square_rank(square) * SQUARE_PX
 
 
-def piece_height(piece_type):
-    # Height of a piece in squares
-    return config.PIECES[chess.piece_name(piece_type)]["height"] / config.SQUARE_SIZE
+def view_to_board(u, v):
+    # Top-down view pixels to the board frame (x, y), in metres
+    return (4 - np.asarray(u) / SQUARE_PX) * config.SQUARE_SIZE, (np.asarray(v) / SQUARE_PX - 4) * config.SQUARE_SIZE
 
 
 def game_square(square, human_side):
-    # Game square of a top-down square, with black on the human's side a1 is where h8 is
+    # Game square of a calibration square, with black on the human's side a1 is where h8 is
     return square if human_side == chess.WHITE else 63 - square
 
 
-def square_crop(top_down, square, margin=0.2):
-    """
-    Center of a square in the top-down view, without the margin
-    """
-    
-    x, y = square_origin(square)
-    m = int(margin * SQUARE_PX)
-    return top_down[y + m:y + SQUARE_PX - m, x + m:x + SQUARE_PX - m]
-
-
-def warp(image, H):
-    return cv2.warpPerspective(image, H, (BOARD_PX, BOARD_PX))
-
-
-def warp_wide(image, H):
-    """
-    Top-down view with the image aspect ratio, showing what is around the board too.
-    Returns the view and the board x offset in pixels
-    """
-
-    h, w = image.shape[:2]
-    width = max(BOARD_PX, round(BOARD_PX * w / h))
-    shift = (width - BOARD_PX) // 2
-    T = np.array([[1, 0, shift], [0, 1, 0], [0, 0, 1]], np.float64)
-    return cv2.warpPerspective(image, T @ H, (width, BOARD_PX)), shift
-
-
-def draw_squares(top_down, shift=0, human_side=chess.WHITE):
+def draw_squares(view, margin=0, human_side=chess.WHITE):
     """
     Draw grid and square names on a copy of the top-down view.
-    shift: board x offset from warp_wide(), human_side: color on the human's side, for the names
+    margin: pixels of the view around the board, human_side: color on the human's side, for the names
     """
 
-    out = top_down.copy()
+    out = view.copy()
     for square in chess.SQUARES:
         x, y = square_origin(square)
-        x += shift
+        x, y = x + margin, y + margin
         name = chess.square_name(game_square(square, human_side))
         cv2.rectangle(out, (x, y), (x + SQUARE_PX, y + SQUARE_PX), (0, 0, 255), 1)
         cv2.putText(out, name, (x + 4, y + 18), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 1)

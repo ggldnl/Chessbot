@@ -1,15 +1,14 @@
-// Polls /state and draws the game, the vision data and the camera feeds.
+// Polls /state and draws the game, the streams, the collection of training frames and the logs.
 // Boards are drawn from the human's side (orientation), images are shown as they come
 
 const FILES = "abcdefgh";
 const GLYPHS = { k: "♚", q: "♛", r: "♜", b: "♝", n: "♞", p: "♟" };
 const PIECE_LETTERS = { pawn: "p", knight: "n", bishop: "b", rook: "r", queen: "q", king: "k" };
-const FEEDS = ["board", "top-down", "masks", "wrist"];
+const FEEDS = ["top", "wrist", "detections", "top-down", "masks", "collect"];
 const MAX_LOG_LINES = 500;  // as DASHBOARD_LOG_LINES in config.py
-const FULL_TINT = 0.5;  // share of a square covered by one color that gives a full tint
 
-let lastProbs = null;  // recognition only runs when the board is settled, keep the last one
 let lastLogId = -1;  // last log line received
+let lastLayout = null;  // layout drawn in the collect panel
 
 const $ = (id) => document.getElementById(id);
 
@@ -86,30 +85,6 @@ function drawGame(game, orientation, now) {
   $("moves").textContent = game.moves;
 }
 
-function drawCalibration(orientation) {
-  // Reloaded only when the orientation changes
-  const src = `calibration.png?human=${orientation}`;
-  if ($("calibration").getAttribute("src") !== src) $("calibration").src = src;
-}
-
-function drawSides(sides) {
-  // cover (white minus black) has the robot at the bottom, read it flipped
-  const board = $("sides-board");
-  board.classList.toggle("off", !sides);
-  drawBoard(board, "white", (square, div) => {
-    if (!sides) return;
-    const value = sides.cover[Number(square[1]) - 1][7 - FILES.indexOf(square[0])];
-    const tint = Math.min(Math.abs(value) / FULL_TINT, 1) * 0.85;
-    div.innerHTML += `<span class="tint" style="background:${value > 0 ? "#fff" : "#000"};opacity:${tint}"></span>`;
-  });
-  if (!sides) return;
-
-  const robot = sides.human === "white" ? "black" : sides.human === "black" ? "white" : null;
-  board.innerHTML +=
-    `<span class="side-label top ${robot || ""}">Robot: ${robot || "?"}</span>` +
-    `<span class="side-label bottom ${sides.human || ""}">You: ${sides.human || "?"}</span>`;
-}
-
 function drawVisionState(vision) {
   const pill = $("vision-state");
   if (!vision.settled) {
@@ -127,37 +102,45 @@ function drawVisionState(vision) {
   }
 }
 
-function drawChanges(vision, orientation) {
-  // blobs: pieces that appeared and vanished, at the square of their base. moved: squares the detected moves change
-  drawBoard($("changes-board"), orientation, (square, div) => {
-    for (const blob of vision.blobs.filter((b) => b.square === square)) {
-      const kind = blob.appeared ? "appeared" : "vanished";
-      div.innerHTML += `<span class="blob ${kind} ${blob.color}${blob.hidden ? " hidden" : ""}"></span>`;
-    }
-    if (vision.moved.includes(square)) div.classList.add("changed");
-    if (vision.wrong.includes(square)) div.classList.add("wrong");
-  });
+function drawCollect(collect) {
+  $("collect").classList.toggle("off", !collect);
+  if (!collect) return;
+  if (collect.fen !== lastLayout) {
+    // Squares are named as in the calibration, white on the human's side
+    const pieces = parseFen(collect.fen);
+    drawBoard($("layout-board"), "white", (square, div) => {
+      if (pieces[square]) div.innerHTML += pieceHtml(pieces[square]);
+    });
+    lastLayout = collect.fen;
+  }
+  const pill = $("collect-state");
+  pill.textContent = collect.busy ? "capturing..." : `${collect.layouts} layouts, ${collect.frames} frames`;
+  pill.className = collect.busy ? "pill moving" : "pill";
+  $("capture").disabled = collect.busy;
+  $("drop").disabled = collect.busy || collect.captured === null;
+
+  const colors = ["white", "black"];
+  const types = Object.keys(PIECE_LETTERS);
+  $("collect-counts").innerHTML = colors.map((color) => types.map((type) => {
+    const letter = color === "white" ? PIECE_LETTERS[type].toUpperCase() : PIECE_LETTERS[type];
+    return `<span class="count">${pieceHtml(letter)}${collect.counts[`${color}_${type}`] || 0}</span>`;
+  }).join("")).join("<br>");
 }
 
-function drawRecognition(vision, orientation) {
-  if (vision.probs) lastProbs = vision.probs;
-  const board = $("recognition-board");
-  board.classList.toggle("off", !lastProbs);
-  board.classList.toggle("stale", !vision.probs);
-
-  drawBoard(board, orientation, (square, div) => {
-    if (vision.wrong.includes(square)) div.classList.add("wrong");
-    if (!lastProbs) return;
-    const probs = lastProbs[square];
-    const label = Object.keys(probs).reduce((a, b) => (probs[a] >= probs[b] ? a : b));
-    if (label !== "empty") {
-      const [color, type] = label.split("_");
-      const letter = PIECE_LETTERS[type];
-      div.innerHTML += pieceHtml(color === "white" ? letter.toUpperCase() : letter, 0.35 + 0.65 * probs[label]);
-    }
-    if (probs[label] < 0.9) div.innerHTML += `<span class="value">${Math.round(probs[label] * 100)}</span>`;  // only when uncertain
-  });
+async function collectAction(action, query = "") {
+  const response = await fetch(`/collect/${action}${query}`, { method: "POST" });
+  if (!response.ok) {
+    const answer = await response.json().catch(() => ({}));
+    alert(answer.error || `${action} failed`);
+  }
+  poll();
 }
+
+$("new-layout").onclick = () => collectAction("layout", `?pieces=${$("layout-pieces").value}`);
+$("capture").onclick = () => collectAction("capture");
+$("drop").onclick = () => {
+  if (confirm("Drop the last layout captured?")) collectAction("drop");
+};
 
 function drawFeeds(available) {
   for (const name of FEEDS) {
@@ -191,31 +174,21 @@ function drawLogs(lines) {
 async function poll() {
   try {
     const state = await (await fetch(`/state?logs_after=${lastLogId}`)).json();
-    $("status").classList.remove("lost");
+    $("status").textContent = "";
     const orientation = state.orientation;
-    $("status").textContent = state.status || "Waiting for a game";
-    drawCalibration(orientation);
-    drawSides(state.sides);
     if (state.game) drawGame(state.game, orientation, state.now);
-    if (state.vision) {
-      drawVisionState(state.vision);
-      drawChanges(state.vision, orientation);
-      drawRecognition(state.vision, orientation);
-    }
+    if (state.vision) drawVisionState(state.vision);
+    drawCollect(state.collect);
     drawFeeds(state.feeds);
     drawLogs(state.logs);
   } catch (error) {
     $("status").textContent = "Disconnected from the robot";
-    $("status").classList.add("lost");
   }
 }
 
 // Empty boards until data arrives
-const empty = { blobs: [], wrong: [], moved: [], probs: null, settled: true };
 drawBoard($("game-board"), "white", () => {}, true);
-drawSides(null);
-drawChanges(empty, "white");
-drawRecognition(empty, "white");
+drawBoard($("layout-board"), "white", () => {});
 
 poll();
 setInterval(poll, 300);

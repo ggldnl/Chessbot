@@ -1,92 +1,149 @@
 """
-Collects labelled square images to train the piece recognizer.
+Collects frames to train the piece detector, driven from the dashboard.
 
-Set up the position shown, press Enter, and every square of a few frames is saved in DATASET_DIR/<label>/.
+YOLO learns from images with a box drawn around every piece. The boxes come from the geometry instead of being
+drawn by hand: with the calibration, a piece of known size standing on a known square can be projected into the
+image (see Calibration.piece_box). So the collector picks a random layout of pieces, the dashboard draws their
+boxes on the camera image, you set the pieces up where the boxes are and capture a few frames of it.
 
-Vary the light and nudge the pieces while it records. Use many positions, with pieces on light and dark squares.
+YOLO needs to see each piece on many squares, or it learns where the pieces stand instead of what they look like:
+aim for some hundred layouts, with a few of one piece only and of the empty board. Between the frames of a
+layout, change what you can: the light, the way pieces are turned, a hand moving away.
 
-Usage:
-    python -m chessbot.vision.recognition.collect                  # starting position
-    python -m chessbot.vision.recognition.collect --random 12      # 12 random pieces on random squares
-    python -m chessbot.vision.recognition.collect --fen "8/8/8/4k3/8/8/4P3/4K3 w - - 0 1"
-    python -m chessbot.vision.recognition.collect --white          # white half of the starting position
-    python -m chessbot.vision.recognition.collect --random 12 --black  # 12 random black pieces
+Shots are saved in SHOTS_DIR, each with what is on the board and the calibration it was taken with in shots.json,
+so the camera can be calibrated again between sessions.
 """
 
-import argparse
+import json
+import logging
 import random
+import threading
 import time
 
 import chess
 import cv2
 
-from chessbot import config, status
-from chessbot.vision.camera import Camera
-from chessbot.dashboard.dashboard import Dashboard
-from chessbot.game.board import GameBoard
-from chessbot.vision.calibration.camera_model import load_calibration
-from chessbot.vision.recognition.dataset import label_of, square_images
+from chessbot import config
+from chessbot.vision.board import label_of, square_center
+
+log = logging.getLogger(__name__)
+
+FULL_SET = "KQRRBBNNPPPPPPPPkqrrbbnnpppppppp"
+FRAMES_PER_LAYOUT = 3
+FRAME_INTERVAL = 2.0  # seconds between the frames of a layout
+BOX_COLOR = (0, 255, 255)
+CROP_COLOR = (255, 0, 255)
 
 
-def random_position(n, color=None):
-    # n random pieces of a full set (only color's if given) on random squares
-    pieces = [chess.Piece.from_symbol(s) for s in "KQRRBBNNPPPPPPPPkqrrbbnnpppppppp"]
-    if color is not None:
-        pieces = [piece for piece in pieces if piece.color == color]
-    board = GameBoard(None)
-    for piece, square in zip(random.sample(pieces, n), random.sample(chess.SQUARES, n)):
-        board.set_piece_at(square, piece)
+def shots_file(shots_dir=config.SHOTS_DIR):
+    return shots_dir / "shots.json"
+
+
+def load_shots(shots_dir=config.SHOTS_DIR):
+    # [{"image": file name, "fen": pieces on the board, "layout": number, "camera": calibration}]
+    path = shots_file(shots_dir)
+    return json.loads(path.read_text()) if path.exists() else []
+
+
+def save_shots(shots, shots_dir=config.SHOTS_DIR):
+    shots_file(shots_dir).write_text(json.dumps(shots, indent=1))
+
+
+def random_layout(pieces):
+    # Board with pieces random pieces of a full set on random squares, squares named as in the calibration
+    board = chess.Board(None)
+    for symbol, square in zip(random.sample(FULL_SET, pieces), random.sample(chess.SQUARES, pieces)):
+        board.set_piece_at(square, chess.Piece.from_symbol(symbol))
     return board
 
 
-def remove_color(board, color):
-    # Remove the pieces of color
-    for square, piece in board.piece_map().items():
-        if piece.color == color:
-            board.remove_piece_at(square)
+class Collector:
 
+    def __init__(self, camera, calibration, shots_dir=config.SHOTS_DIR):
+        self.camera = camera
+        self.calibration = calibration
+        self.shots_dir = shots_dir
+        self.shots_dir.mkdir(parents=True, exist_ok=True)
+        self.region = calibration.crop_region()
+        self.layout = random_layout(12)  # the one to set up
+        self.captured = None  # number of the last layout captured, to drop it
+        self.busy = False  # capturing
+        self.lock = threading.Lock()
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--fen", default=chess.STARTING_FEN)
-    parser.add_argument("--random", type=int, default=0, help="number of random pieces, instead of --fen")
-    only = parser.add_mutually_exclusive_group()
-    only.add_argument("--white", action="store_true", help="only white pieces")
-    only.add_argument("--black", action="store_true", help="only black pieces")
-    parser.add_argument("--frames", type=int, default=20)
-    args = parser.parse_args()
+    def new_layout(self, pieces):
+        if not 0 <= pieces <= len(FULL_SET):
+            raise ValueError(f"A layout has 0 to {len(FULL_SET)} pieces")
+        self.layout = random_layout(pieces)
 
-    color = chess.WHITE if args.white else chess.BLACK if args.black else None  # None for both
-    if args.random > (16 if color is not None else 32):
-        parser.error("--random: not that many pieces in the set")
+    def capture(self):
+        # Takes FRAMES_PER_LAYOUT frames of the layout in a background thread, False if already capturing
+        with self.lock:
+            if self.busy:
+                return False
+            self.busy = True
+        threading.Thread(target=self.take_frames, args=(self.layout.copy(),), daemon=True).start()
+        return True
 
-    if args.random:
-        board = random_position(args.random, color)
-    else:
-        board = GameBoard(args.fen)
-        if color is not None:
-            remove_color(board, not color)
-    camera = Camera(config.TOP_CAMERA_INDEX, config.TOP_CAMERA_ROTATION)
-    calibration = load_calibration()
-    dashboard = Dashboard(board, top_camera=camera)
-    dashboard.start()
+    def take_frames(self, layout):
+        try:
+            frames = []
+            for i in range(FRAMES_PER_LAYOUT):
+                if i:
+                    time.sleep(FRAME_INTERVAL)
+                frame = self.camera.latest()
+                self.calibration.check_size(frame)
+                frames.append(frame)
+            with self.lock:
+                shots = load_shots(self.shots_dir)
+                number = 1 + max((shot["layout"] for shot in shots), default=-1)
+                for i, frame in enumerate(frames):
+                    name = f"layout{number:04d}_{i}.jpg"
+                    cv2.imwrite(str(self.shots_dir / name), frame, [cv2.IMWRITE_JPEG_QUALITY, 95])
+                    shots.append({"image": name, "fen": layout.board_fen(), "layout": number, "camera": self.calibration.to_json()})
+                save_shots(shots, self.shots_dir)
+                self.captured = number
+            log.info("Layout %d captured, %d frames in all", number, len(shots))
+        finally:
+            self.busy = False
 
-    status.say("Set up this position, then press Enter in the terminal")
-    print(board.unicode(empty_square="."))
-    input("Set up this position and press Enter...")
+    def drop(self):
+        # Forgets the last layout captured, for one set up wrong
+        with self.lock:
+            if self.captured is None:
+                return
+            shots = load_shots(self.shots_dir)
+            for shot in shots:
+                if shot["layout"] == self.captured:
+                    (self.shots_dir / shot["image"]).unlink(missing_ok=True)
+            save_shots([shot for shot in shots if shot["layout"] != self.captured], self.shots_dir)
+            log.info("Layout %d dropped", self.captured)
+            self.captured = None
 
-    status.say("Taking pictures, vary the light a bit")
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    for i in range(args.frames):
-        for square, image in square_images(camera.grab(), calibration).items():
-            folder = config.DATASET_DIR / label_of(board.piece_at(square))
-            folder.mkdir(parents=True, exist_ok=True)
-            cv2.imwrite(str(folder / f"{stamp}_{i:03d}_{chess.square_name(square)}.png"), image)
-        print(f"Frame {i + 1}/{args.frames}")
-        time.sleep(0.5)
-    status.say("Done")
-    print(f"Saved {args.frames * 64} images in {config.DATASET_DIR}")
+    def state(self):
+        shots = load_shots(self.shots_dir)
+        counts = {}
+        for shot in shots:
+            for piece in chess.Board(shot["fen"] + " w - - 0 1").piece_map().values():
+                counts[label_of(piece)] = counts.get(label_of(piece), 0) + 1
+        return {
+            "fen": self.layout.board_fen(),
+            "busy": self.busy,
+            "captured": self.captured,
+            "layouts": len({shot["layout"] for shot in shots}),
+            "frames": len(shots),
+            "counts": counts,  # pieces seen in all the frames, by label
+        }
 
-
-if __name__ == "__main__":
-    main()
+    def draw(self, frame):
+        # The boxes of the layout's pieces on a copy of a camera frame, and the crop YOLO will see
+        out = frame.copy()
+        x0, y0, x1, y1 = self.region
+        cv2.rectangle(out, (int(x0), int(y0)), (int(x1), int(y1)), CROP_COLOR, 1)
+        for square, piece in self.layout.piece_map().items():
+            bx0, by0, bx1, by1 = (int(v) for v in self.calibration.piece_box(square, piece.piece_type))
+            cv2.rectangle(out, (bx0, by0), (bx1, by1), BOX_COLOR, 1)
+            x, y = self.calibration.project([(*square_center(square), 0)])[0]
+            ink = (255, 255, 255) if piece.color == chess.WHITE else (0, 0, 0)
+            cv2.putText(out, piece.symbol(), (int(x) - 8, int(y) + 8), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (0, 0, 255), 5)
+            cv2.putText(out, piece.symbol(), (int(x) - 8, int(y) + 8), cv2.FONT_HERSHEY_SIMPLEX, 0.9, ink, 2)
+        return out

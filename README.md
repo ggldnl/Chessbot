@@ -72,24 +72,17 @@ Every game is played with the color set up on our side of the board, as the visi
 
 ### Board vision
 
-A camera above the board, and two methods working together:
+A camera above the board, and three methods working together:
 
-- **Detection** masks the pieces by color. Each side has pieces of its own color, set in `PIECE_COLORS`, while the board is black and white: a range of hue, saturation and value per color picks them out, and hue and saturation barely move with the light. Against the last confirmed position the masks tell which pieces appeared and vanished, and the base of each gives its square. The camera noise would make the pixels near the edges of the color ranges flicker, so the masks are taken on the average of the camera frames since nothing moved: averaging removes noise without blurring a still board, whatever the light. A new frame whose brightness on the board differs from that average means something is moving (a hand, a piece, the arm), and the average starts over.
-- **Piece recognition**: a MobileNetV3-small classifies each square as empty or as one of the 12 pieces. It's trained on pictures of our own board and pieces, labelled automatically: we set up a known position, and the labels come from the position itself.
+- **Calibration**, once: OpenCV finds the corners of the empty board, and `cv2.calibrateCamera` fits a camera model to them, with its lens distortion and its pose over the board. With it any point of the board, or above it, can be projected into the image: this gives a top-down view of the board, and the box around a piece of known size standing on any square. The only things to measure are the square side and the piece sizes (see Calibration).
+- **Player color**, before each game. Each side has pieces of its own color, set in `PIECE_COLORS`, while the board is black and white: a range of hue, saturation and value per color picks them out, and hue and saturation barely move with the light. Laid on the top-down view, they tell how much of each square the white and the black pieces cover, and the half with more white holds the white pieces.
+- **Piece recognition**: a YOLO model finds the pieces in the part of the image where pieces on the board can be, each as a box with its label and confidence. Each box is placed on the square where a piece of that label would have the box that overlaps it most, worked out from the calibration. This gives, for each square, the confidence of each of the 13 labels (empty and the 12 pieces). YOLO is trained on pictures of our own board and pieces, labelled automatically: the dashboard shows a random layout of pieces, we set it up, and the boxes come from the geometry.
 
-The board is located once, empty, with OpenCV's chessboard corner detection: this gives a homography from the camera image to a top-down view of the board, where every square is a fixed box. Pieces stick out of the board plane, and the camera sees them from the side: in the image a piece leans away from the camera, over the squares behind it. Only its base lies on the board plane, so detection takes the part of each blob nearest to the camera and maps it through the homography to find the square. Pieces side by side, like king and rook after castling, make one blob with a base each along its near edge. A piece in front can hide the base of the one behind it: then the base is somewhere between the edge that shows and the base of the piece in front.
+The camera watches the board continuously. A frame whose brightness on the board differs from the average of the frames since nothing moved means something is moving (a hand, a piece, the arm). When nothing has moved for 1.5 seconds the board is *settled*, and the matcher looks for the legal move that explains the recognition: the most likely label of every square must be the piece the position after the move has there. A piece held in the hand, a hand resting on the board, two pieces swapped by mistake: none of them is a legal move, so nothing is sent to the online match and the squares that look wrong are reported. Captures, castling, en passant and promotions need no special handling.
 
-Hue is a circle cut at red, so a color across the cut takes the hues outside a range instead of inside it (`hue_wraps`). Things around the board with the color of the pieces, seen in the empty board saved by the calibration, are left out.
+The robot's moves are checked the same way. If we reply before the board settles after the robot's move, both moves are confirmed together.
 
-The top-down view only fits the board plane: pieces stick out of it, and the warp stretches them away from the camera. So the calibration also derives the camera model (focal length, position and orientation of the camera) from the homography, which tells where the top of a piece standing on any square appears in the image. For each square, the recognizer gets a strip of the camera image laid along the piece standing there, turned so that the piece stands upright with its base at the bottom, and scaled so that a square always has the same size: near the camera or far from it, every square gives the same kind of picture. The only things to measure are the piece heights and the square side (see Calibration). The study behind this is in `chessbot/notebooks/upright_crops.ipynb`.
-
-The camera watches the board continuously. When nothing has moved for 1.5 seconds the board is *settled*, and the matcher looks for the legal move that explains it: every piece that appeared or vanished must be one it moves, and every piece it moves must appear where it lands (detection), and the recognized pieces must match the position after the move (recognition). A piece that leaves a square can stay out of sight, hidden by another. A piece held in the hand, a hand resting on the board, two pieces swapped by mistake: none of them is a legal move, so nothing is sent to the online match and the squares that look wrong are reported. Captures, castling, en passant and promotions need no special handling.
-
-The robot's moves are checked the same way: their pieces must show where they land and the pieces must match. If we reply before the board settles after the robot's move, both moves are confirmed together.
-
-Both methods are always used, since each covers what the other misses: detection cannot tell pieces of the same color apart (two of them swapped, the piece chosen for a promotion), while recognition cannot tell when a hand is still moving, and a single misread square could look like a move. So the game and the testbench need a trained model.
-
-The checkerboard is symmetric, so the calibration cannot tell the white side from the black side by itself: it names the squares as if white were on our side. The top-down view keeps the orientation of the camera image, with the robot's side at the bottom, so a1 is at its top right. Before each game a third method, **sides**, reads which color is really there. It uses the color masks of the detection: laid on the board seen from above, they tell how much of each square the white and the black pieces cover, and the half with more white holds the white pieces. The game is started with the color on our side, and from then on the squares are named as in the game: with black on our side, h8 is where the calibration has a1.
+The checkerboard is symmetric, so the calibration cannot tell the white side from the black side by itself: it names the squares as if white were on our side. The top-down view keeps the orientation of the camera image, with the robot's side at the bottom, so a1 is at its top right. The game is started with the color read on our side, and from then on the squares are named as in the game: with black on our side, h8 is where the calibration has a1.
 
 ## 🚀 Getting started
 
@@ -99,17 +92,15 @@ The checkerboard is symmetric, so the calibration cannot tell the white side fro
 |---|---|
 | `chessbot/` | The software of the robot, a Python package |
 | `chessbot/main.py` | Wires the blocks together and runs the game loop, the only one that changes the game board |
-| `chessbot/testbench.py` | Play both sides of a game on the board, to try the vision |
 | `chessbot/config.py` | All the settings: Lichess token, time control, camera, thresholds, model file, ... |
 | `chessbot/game/` | `board.py`, the game board shared by every block, `lichess.py`, the Lichess client, and `chesscom_follow.py`, the chess.com prototype |
 | `chessbot/vision/` | `vision.py`, which watches the board and waits for moves, the camera, board geometry, the matcher |
-| `chessbot/vision/calibration/` | Finds the board in the camera image: the calibration script, the homography and the camera model |
-| `chessbot/vision/sides/` | Sides: which color is on our side of the board, read before each game |
-| `chessbot/vision/detection/` | Detection: which pieces appeared and vanished, by color |
-| `chessbot/vision/recognition/` | Piece recognition: the upright image of each square, dataset collection, training and the recognizer |
+| `chessbot/vision/calibration/` | The calibration script and the calibration, the only access to the calibration file |
+| `chessbot/vision/color/` | Player color: which color is on our side of the board, read before each game |
+| `chessbot/vision/recognition/` | Piece recognition: the YOLO detector, placing its boxes on the squares, collection of the training frames and training |
 | `chessbot/notebooks/` | Preliminary studies behind the design choices |
 | `chessbot/manipulation/` | Plays a move with the arm: `manipulator.py` turns it into pick-and-places (not connected yet: the moves are logged), `kinematics.py` computes the joint angles that reach a square, from the arm's URDF |
-| `chessbot/dashboard/` | Web dashboard: the game, what the vision sees, the camera feeds. It reads them from the other blocks on its own |
+| `chessbot/dashboard/` | Web dashboard: the game, the camera streams with what the vision sees, the collection of training frames, the logs. It reads them from the other blocks on its own |
 | `hardware/` | Physical parts |
 | `hardware/chessboard/` | Printable board generator |
 | `hardware/arm/` | Model of the arm (URDF and MJCF, with the meshes) |
@@ -134,42 +125,37 @@ All the settings are in `chessbot/config.py`, starting from the cameras to use (
 
 ### Calibration
 
-Measure the side of a square and, for each piece, its height and the height where the gripper holds it, and set them in `config.py` (`SQUARE_SIZE`, `PIECES`). Then, with the board empty and the camera in its final position:
+Measure the side of a square and, for each piece, its height, the radius of its base and the height where the gripper holds it, and set them in `config.py` (`SQUARE_SIZE`, `PIECES`). Then, with the board empty and the camera in its final position:
 
 ```bash
 python -m chessbot.vision.calibration.calibrate
 ```
 
-Open `chessbot/vision/calibration/data/calibration_preview.png`: the grid must lie on the squares, oriented as the camera image (the robot's side at the bottom), with a1-h1 at the top, on our side. The orientation is found automatically. The calibration must be repeated every time the camera or the board move.
+It prints the reprojection error (a few tenths of a pixel is good), the focal length and where the camera is. Open `chessbot/vision/calibration/data/calibration_preview.png`: on the left the lines must lie on the lines between the squares, the outer ones included, on the right the top-down view must show the board straight, oriented as the camera image (the robot's side at the bottom), with a1-h1 at the top, on our side. The orientation is found automatically. The focal length can only be measured if the camera looks at the board at an angle: if it looks almost straight down, set `CAMERA_FOCAL_PX` in `config.py`. The calibration must be repeated every time the camera or the board move, and only holds for frames of the size it was made at.
 
-Detection needs a background without the colors of the pieces beyond the far edge of the board: the pieces of the far rows show against it, above the pieces in front of them. Put a white, gray or black sheet there, then calibrate. The pieces can have any color: `PIECE_COLORS` in `config.py` sets which color counts as white and which as black, and the rest of the code only knows them as white and black. Check them on the dashboard's masks feed, live even before a game, with the pieces on the board: white pieces must be painted white, black ones black, the board untouched. If not, adjust `PIECE_COLORS` in `config.py`: `chessbot/notebooks/detection.ipynb` grabs a frame and has sliders for the range of each color, showing the pixels it takes.
-
-The calibration also prints the camera model: the focal length with the field of view it gives, and where the camera is. The focal length is estimated from the board, which fails when the camera looks at it almost straight on: then set `CAMERA_FOCAL_PX` in `config.py`. To check the model, put some kings on the board and run `chessbot/notebooks/upright_crops.ipynb` up to step 4: the posts drawn on the camera image must end at the top of the kings.
+The pieces can have any color: `PIECE_COLORS` in `config.py` sets which color counts as white and which as black, and the rest of the code only knows them as white and black. Check them on the dashboard's masks stream, with the pieces on the board: white pieces must be painted white, black ones black, the board untouched. If not, adjust `PIECE_COLORS`: `chessbot/notebooks/detection.ipynb` grabs a frame and has sliders for the range of each color, showing the pixels it takes.
 
 ### Dashboard
 
-The dashboard starts together with the game and with every vision tool below: open `http://<pi address>:8000` from a browser on the same network. It shows the board as python-chess sees it (the single source of truth), the clocks, the colors read on the two sides of the board, the pieces that appeared and vanished and the recognized pieces with their confidence, the camera feeds with the color masks and, in the future, the wrist camera. The line at the top says what the robot is doing or waiting for (setting up the pieces, your move, a square to check), and the logs below tell the rest. Every board is shown from our side, with the squares named after the color we play. The images are never turned: the camera feeds and the top-down views are shown from the robot's side, exactly as the vision gets them.
+The dashboard starts together with the game: open `http://<pi address>:8000` from a browser on the same network. It shows the board as python-chess sees it (the single source of truth) with the clocks, and the camera streams: the top camera, the wrist camera, the pieces YOLO finds, the top-down view with the piece recognized on each square, and the pixels taken for white and black pieces. The logs, newest first, say what the robot is doing or waiting for (setting up the pieces, your move, a square to check). Every board is shown from our side, with the squares named after the color we play. The images are never turned: the streams are shown from the robot's side, exactly as the vision gets them.
 
 ### Piece recognition
 
-Collect labelled images: set up the position shown in the terminal (and on the dashboard), press Enter, and every square of a few frames is saved in `chessbot/vision/recognition/data/pieces/<label>/`. Use many positions, so that every piece appears on light and dark squares and next to tall pieces, and vary the light while recording.
+The game needs a trained piece detector. Collect the training frames from the dashboard, with no game running:
 
 ```bash
-python -m chessbot.vision.recognition.collect  # starting position
-python -m chessbot.vision.recognition.collect --random 12  # 12 random pieces on random squares
+python -m chessbot.main --collect
 ```
 
-Train on the PC (epochs and the rest are in `config.py`), then copy `chessbot/vision/recognition/data/pieces_model.pt` to the Pi:
+The collect panel shows a random layout, with the box of each piece drawn on the camera image: set the pieces up inside their boxes and press Capture, which takes a few frames two seconds apart. Change what you can between them: the light, the way the pieces are turned. If a piece was on the wrong square, Drop last forgets the layout. YOLO needs to see each piece on many squares, or it learns where the pieces stand instead of what they look like: aim for some hundred layouts, with a few of one piece only and of the empty board (0 pieces). The frames go in `chessbot/vision/recognition/data/shots/`, each with the calibration it was taken with, so the camera can be calibrated again between sessions.
+
+Train on the PC (epochs and the rest are in `config.py`), then copy the `chessbot/vision/recognition/data/pieces_yolo_ncnn_model/` folder to the Pi:
 
 ```bash
 python -m chessbot.vision.recognition.train
 ```
 
-Until there is a trained model, an untrained one lets everything run: the dashboard, the camera feeds and detection work, but its predictions are random, so no move is ever confirmed. Training overwrites it.
-
-```bash
-python -m chessbot.vision.recognition.empty_model
-```
+It builds the YOLO dataset from the shots, keeping every 5th layout aside, fine-tunes the smallest YOLO26, exports it to NCNN, which runs several times faster than PyTorch on the Pi's CPU, and measures it on the layouts kept aside: the pieces found on their square, and the false detections.
 
 ### Watching the arm in simulation
 

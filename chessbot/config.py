@@ -19,28 +19,36 @@ COMPUTER_LEVEL = 3  # 1 (weakest) to 8 (strongest), only used against the comput
 
 # Cameras
 
-TOP_CAMERA_INDEX = 0  # /dev/videoN, the camera above the board
+TOP_CAMERA_INDEX = 2  # /dev/videoN, the camera above the board
 TOP_CAMERA_ROTATION = 180  # degrees clockwise (0, 90, 180 or 270) that turn its image upright
 
-WRIST_CAMERA_INDEX = 2  # the camera in the gripper, None while it is not connected
+WRIST_CAMERA_INDEX = 0  # the camera in the gripper, None while it is not connected
 WRIST_CAMERA_ROTATION = 180  # degrees clockwise (0, 90, 180 or 270) that turn its image upright
 
 CAMERA_WIDTH = 1280  # ignored if the camera does not support it
 CAMERA_HEIGHT = 720
 
-# Focal length of the top camera in pixels. None estimates it from the calibration, which fails when the
-# camera looks at the board almost straight on. In that case, set it by hand
+# Focal length of the top camera in pixels. None measures it in the calibration, which fails when the camera
+# looks at the board almost straight on. In that case, set it by hand
 CAMERA_FOCAL_PX = None
 
-CALIBRATION_FILE = Path("chessbot/vision/calibration/data/calibration.npz")
+CALIBRATION_FILE = Path("chessbot/vision/calibration/data/calibration.json")
 CALIBRATION_FRAME = Path("chessbot/vision/calibration/data/calibration_frame.png")
 CALIBRATION_PREVIEW = Path("chessbot/vision/calibration/data/calibration_preview.png")
 
-# Detection
+# Watching the board
 
-VISION_FPS = 5  # frames the vision looks at per second
+VISION_FPS = 5  # frames the vision looks at per second, at most: it is slower if the piece detector is
 SETTLE_SECONDS = 1.5  # nothing must move for this long before looking for a move
 REPORT_SECONDS = 5  # report a wrong board after it stays like that this long
+
+# Motion: something moves when the brightness of the board changes from the average of the still frames
+MOTION_SCALE = 0.5  # frames are shrunk by this first
+DENOISE_SECONDS = 2  # frames of this long are averaged while nothing moves, against the camera noise
+MOTION_LEVEL = 25  # brightness change (0-255) of a pixel that counts as moving
+MOTION_AREA = 0.1  # area of the board changed above which something is moving, in squares
+
+# Player color
 
 # Colors of the pieces, as HSV ranges in OpenCV units: hue 0-179, saturation and value 0-255. low and high
 # bound each channel. Hue is a circle cut at red, 179 is next to 0: with hue_wraps the hues outside low..high
@@ -52,17 +60,6 @@ PIECE_COLORS = {
     "black": {"low": (6, 80, 120), "high": (169, 255, 255), "hue_wraps": True},
 }
 
-# Areas are in squares (the mean area of a square in the image), distances on the board in squares
-DETECTION_SCALE = 0.5  # frames are shrunk by this before masking them
-SLIVER_PX = 2  # mask changes thinner than twice this, in shrunk pixels, are pieces that barely moved
-DENOISE_SECONDS = 2  # camera frames of this long are averaged while nothing moves, against the camera noise
-MOTION_LEVEL = 25  # brightness change (0-255) of a pixel from the still board that counts as moving
-MOTION_AREA = 0.1  # area of the board changed above which something is moving
-MIN_BLOB_AREA = 0.15  # smaller blobs of appeared or vanished pixels are noise
-BASE_RADIUS = 0.3  # radius of the pieces' bases: the camera sees the front edge, the centre is this behind it
-
-# Sides
-
 # Minimum difference between the two halves of the board in the share of squares covered by white pieces
 # minus black ones (0-2), to tell which color is on the human's side. Each reading is logged at DEBUG level
 SIDES_THRESHOLD = 0.05
@@ -71,23 +68,30 @@ SIDES_THRESHOLD = 0.05
 
 SQUARE_SIZE = 0.025  # square side on the real board, in metres
 
-# Piece sizes in metres, measure them on your set. height: total height, grasp: height where the gripper holds it
+# Piece sizes in metres, measure them on your set. height: total height, radius: of the base, their widest
+# part, grasp: height where the gripper holds it
 PIECES = {
-    "pawn": {"height": 0.034, "grasp": 0.019},
-    "knight": {"height": 0.039, "grasp": 0.020},
-    "bishop": {"height": 0.044, "grasp": 0.027},
-    "rook": {"height": 0.037, "grasp": 0.027},
-    "queen": {"height": 0.046, "grasp": 0.032},
-    "king": {"height": 0.046, "grasp": 0.032},
+    "pawn": {"height": 0.034, "radius": 0.010, "grasp": 0.019},
+    "knight": {"height": 0.039, "radius": 0.011, "grasp": 0.020},
+    "bishop": {"height": 0.044, "radius": 0.011, "grasp": 0.027},
+    "rook": {"height": 0.037, "radius": 0.011, "grasp": 0.027},
+    "queen": {"height": 0.046, "radius": 0.012, "grasp": 0.032},
+    "king": {"height": 0.046, "radius": 0.012, "grasp": 0.032},
 }
 
-# Piece recognition
+# Piece recognition (YOLO)
 
-MODEL_FILE = Path("chessbot/vision/recognition/data/pieces_model.pt")
-DATASET_DIR = Path("chessbot/vision/recognition/data/pieces")  # one folder per label
-TRAIN_EPOCHS = 10
-TRAIN_BATCH = 64
-TRAIN_LEARNING_RATE = 1e-3
+YOLO_MODEL = Path("chessbot/vision/recognition/data/pieces_yolo_ncnn_model")  # the trained detector, exported to NCNN (fast on ARM CPUs)
+YOLO_BASE_MODEL = Path("chessbot/vision/recognition/data/yolo26n.pt")  # pretrained on COCO, downloaded the first time
+SHOTS_DIR = Path("chessbot/vision/recognition/data/shots")  # collected frames, with what is on the board in shots.json
+YOLO_DATASET_DIR = Path("chessbot/vision/recognition/data/dataset")  # the YOLO dataset, built from the shots
+YOLO_RUNS_DIR = Path("chessbot/vision/recognition/data/runs")  # training runs
+YOLO_IMAGE_SIZE = 640  # side YOLO resizes the crop of the board to
+YOLO_CONFIDENCE = 0.25  # detections below are dropped
+BOX_MARGIN = 3  # pixels added around the boxes worked out from the geometry
+MIN_IOU = 0.3  # a detection is placed on the square whose expected box overlaps it at least this much
+TRAIN_EPOCHS = 80
+TRAIN_BATCH = 8
 
 # Manipulation
 

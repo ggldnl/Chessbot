@@ -9,7 +9,7 @@
 <body>
   <header>
     <div class="brand"><span class="logo">&#9822;&#xFE0E;</span> Chessbot</div>
-    <div id="status" class="status">Connecting...</div>
+    <div id="status" class="status lost"></div>
   </header>
 
   <main>
@@ -21,35 +21,34 @@
       <div id="moves" class="moves"></div>
     </section>
 
-    <section class="card vision">
-      <h2>Vision <span id="vision-state" class="pill">no data</span></h2>
-      <div class="vision-boards">
-        <figure>
-          <img id="calibration" class="board small calibration" alt="">
-          <figcaption>Calibration: homography computation result</figcaption>
-        </figure>
-        <figure>
-          <div id="sides-board" class="board small sides"></div>
-          <figcaption>Sides: determined user color</figcaption>
-        </figure>
-        <figure>
-          <div id="changes-board" class="board small"></div>
-          <figcaption>Detection: pieces that appeared (filled) and vanished (hollow) since the last confirmed position</figcaption>
-        </figure>
-        <figure>
-          <div id="recognition-board" class="board small"></div>
-          <figcaption>Recognition: probability of a given piece in each cell</figcaption>
-        </figure>
+    <section class="card streams">
+      <h2>Streams <span id="vision-state" class="pill">no data</span></h2>
+      <div class="feeds">
+        <figure class="feed offline"><img id="feed-top" alt=""><figcaption>Top camera (robot's view)</figcaption></figure>
+        <figure class="feed offline"><img id="feed-wrist" alt=""><figcaption>Wrist camera</figcaption></figure>
+        <figure class="feed offline"><img id="feed-detections" alt=""><figcaption>Pieces found by YOLO, in the crop it sees (magenta)</figcaption></figure>
+        <figure class="feed offline square"><img id="feed-top-down" alt=""><figcaption>Top-down view: piece recognized on each square, confidence when below 0.9, squares to check in red</figcaption></figure>
+        <figure class="feed offline square"><img id="feed-masks" alt=""><figcaption>Pixels taken for white and black pieces, to tell the player's color</figcaption></figure>
       </div>
     </section>
 
-    <section class="card cameras">
-      <h2>Cameras</h2>
-      <div class="feeds">
-        <figure class="feed offline"><img id="feed-board" alt=""><figcaption>Board camera (robot's view)</figcaption></figure>
-        <figure class="feed offline"><img id="feed-top-down" alt=""><figcaption>Top-down view (robot's view)</figcaption></figure>
-        <figure class="feed offline"><img id="feed-masks" alt=""><figcaption>Masked pieces and searched area (robot's view)</figcaption></figure>
-        <figure class="feed offline"><img id="feed-wrist" alt=""><figcaption>Wrist camera</figcaption></figure>
+    <section id="collect" class="card collect off">
+      <h2>Collect training frames <span id="collect-state" class="pill">no collector</span></h2>
+      <div class="collect-body">
+        <figure class="feed offline"><img id="feed-collect" alt=""><figcaption>Set up the pieces in their boxes, then capture</figcaption></figure>
+        <div class="collect-side">
+          <figure>
+            <div id="layout-board" class="board small"></div>
+            <figcaption>Layout to set up, from your side, white on your side</figcaption>
+          </figure>
+          <div class="controls">
+            <label>Pieces <input id="layout-pieces" type="number" min="0" max="32" value="12"></label>
+            <button id="new-layout">New layout</button>
+            <button id="capture" class="primary">Capture</button>
+            <button id="drop">Drop last</button>
+          </div>
+          <div id="collect-counts" class="counts"></div>
+        </div>
       </div>
     </section>
 

@@ -1,23 +1,23 @@
 """
 Watches the board with the top camera: our color before a game, the moves during it.
 
-Each step() looks at the camera frames since the last one:
-1. average the frames since nothing moved, against the camera noise, and mask the pieces by color on the
-   average. A frame whose brightness differs from the average means something is moving: it starts over
-2. once nothing moved for SETTLE_SECONDS, compare the masks with the reference ones to see which pieces
-   appeared and vanished, and recognize the pieces
-3. the matcher finds the legal move that explains both
+Each step looks at the camera frames since the last one, at VISION_FPS at most:
+1. motion: a frame whose brightness on the board differs from the average of the frames since nothing moved
+   means something is moving (a hand, a piece, the arm), and the average starts over
+2. recognition: YOLO finds the pieces in the last frame and places them on the squares (see recognition/)
+3. once nothing moved for SETTLE_SECONDS, the matcher finds the legal move that explains the recognition
 
-The reference is the masks of the last settled frame that matched the board, so it never has a hand in it.
-Anything that is not a legal move is reported as wrong squares.
+Anything that is not a legal move is reported as wrong squares. Recognition runs even while something moves,
+for the dashboard, but only settled frames are matched: a hand over the board never makes a move.
 
 Used by the game loop:
-- wait_for_my_color(): before the game, the color on the human's side
+- wait_for_my_color(): before the game, the color on the human's side (see color/)
+- start(): before the first move
 - wait_for_move(): our move
 - wait_for_robot_move(): wait until the robot's move shows on the real board
 
-The game board is only read here. The last results stay in `sides` and `last` for the dashboard.
-When the board looks wrong for a while it says so on the status line, then puts back the status it found.
+The game board is only read here. The last result stays in `last` for the dashboard.
+When the board looks wrong for a while it says so in the logs, and again once it looks right.
 """
 
 import logging
@@ -26,16 +26,15 @@ from collections import deque
 from dataclasses import dataclass, field
 
 import chess
+import cv2
 import numpy as np
 
-from chessbot import config, status
-from chessbot.vision.board import game_square
-from chessbot.vision.calibration.camera_model import load_calibration
-from chessbot.vision.detection.detector import Detector
+from chessbot import config
+from chessbot.vision.board import LABELS, label_of
+from chessbot.vision.calibration.calibration import Calibration
+from chessbot.vision.color.estimator import ColorEstimator
 from chessbot.vision.matcher import match_move
-from chessbot.vision.recognition.dataset import label_of, square_images
-from chessbot.vision.recognition.model import PieceRecognizer
-from chessbot.vision.sides.sides import SideReader
+from chessbot.vision.recognition.recognizer import Detector, Recognizer
 
 log = logging.getLogger(__name__)
 
@@ -43,15 +42,12 @@ log = logging.getLogger(__name__)
 @dataclass
 class Result:
     frame: object = None  # the camera image
-    image: object = None  # the denoised shrunk frame the detection masks
-    masks: dict = None  # {color: mask of its pieces}
-    changes: object = None  # pieces that appeared and vanished since the reference
-    fit: object = None  # detection fit of the move found or of no move, only when settled
+    detections: list = field(default_factory=list)  # what YOLO found in it
+    probs: np.ndarray = None  # 8 x 8 x 13 recognition, squares as in the calibration (see recognition/)
     settled: bool = False
     settled_for: float = 0  # seconds since the board settled
-    probs: dict = None  # {square: {label: probability}}, only when settled
     move: chess.Move = None  # detected move, only when settled
-    wrong: list = field(default_factory=list)  # squares that look wrong
+    wrong: list = field(default_factory=list)  # game squares that look wrong, only when settled
     expected: chess.Board = None  # position the camera was compared with
 
 
@@ -63,8 +59,7 @@ def describe(result):
 class Average:
     """
     Average of the frames since nothing moved, of the last DENOISE_SECONDS at most.
-    The camera noise flips the pixels near the edges of the color ranges from frame to frame: averaging n frames
-    divides it by the square root of n, and blurs nothing as long as nothing moves
+    Averaging n frames divides the camera noise by the square root of n, and blurs nothing as long as nothing moves
     """
 
     def __init__(self):
@@ -87,69 +82,89 @@ class Average:
         return np.round(self.sum / len(self.frames)).astype(np.uint8)
 
 
+class Motion:
+    """
+    Tells when something moves on the board, from the brightness of the shrunk frames.
+    Brightness, not the pieces: a hand, a piece or the arm moving changes it a lot. The change of the whole view
+    (exposure) is taken out first. Only the board counts: whatever moves to play crosses it, while the player
+    behind it moves all the time
+    """
+
+    def __init__(self, calibration):
+        scale = config.MOTION_SCALE
+        width, height = calibration.size
+        self.size = (round(width * scale), round(height * scale))
+        on_board = np.zeros((self.size[1], self.size[0]), np.uint8)
+        cv2.fillPoly(on_board, [np.round(calibration.outline() * scale).astype(np.int32)], 1)
+        self.on_board = on_board.astype(bool)
+        self.square_area = self.on_board.sum() / 64  # pixels
+        self.average = Average()  # gray frames since nothing moved
+        self.still = None  # their average
+        self.last_motion = time.time()
+
+    def gray(self, frame):
+        small = cv2.resize(frame, self.size, interpolation=cv2.INTER_AREA)
+        return cv2.GaussianBlur(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY), (5, 5), 0)
+
+    def is_moving(self, gray):
+        diff = gray.astype(np.int16) - self.still.astype(np.int16)
+        diff -= np.int16(np.median(diff[self.on_board]))
+        changed = ((np.abs(diff) > config.MOTION_LEVEL) & self.on_board).astype(np.uint8)
+        changed = cv2.morphologyEx(changed, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))  # drop isolated pixels
+        return changed.sum() / self.square_area > config.MOTION_AREA
+
+    def add(self, frames, now):
+        # New camera frames, oldest first
+        for frame in frames:
+            gray = self.gray(frame)
+            if self.still is None or self.is_moving(gray):
+                self.average.reset()
+                self.last_motion = now
+            self.average.add(gray, now)
+            self.still = self.average.mean()
+
+    def settled_for(self, now):
+        # Seconds since the board settled, negative if not yet
+        return now - self.last_motion - config.SETTLE_SECONDS
+
+
 class Vision:
 
-    def __init__(self, board, camera, model_file=config.MODEL_FILE):
+    def __init__(self, board, camera, checkpoint=config.YOLO_MODEL):
         self.board = board
         self.camera = camera
-        self.recognizer = PieceRecognizer(model_file)
-        self.calibration = load_calibration()
-        self.side_reader = None  # made with the detector
+        self.calibration = Calibration.load()
+        self.color = ColorEstimator(self.calibration)
+        self.recognizer = Recognizer(self.calibration, Detector(checkpoint))
+        self.motion = Motion(self.calibration)
         self.human_side = chess.WHITE  # set by wait_for_my_color()
-        self.sides = None  # last sides reading
-        self.detector = None  # made on the first frame, it needs its size
-        self.reference = None  # masks of the last settled frame that matched the board
-        self.average = Average()  # shrunk frames since nothing moved
-        self.still = None  # gray copy of their average, for motion
-        self.last_motion = time.time()
         self.moving = True  # something moved within SETTLE_SECONDS, for the logs
         self.next_step = 0  # time of the next step
         self.reported = None  # last reported squares, to report once
-        self.waiting = ""  # status line to put back once the board looks right again
         self.early_move = None  # our move, if played before the robot's move was confirmed
         self.last = None  # last result
 
-    def in_game(self, by_square):
-        # Rename top-down squares to game squares
-        return {game_square(sq, self.human_side): x for sq, x in by_square.items()}
-
-    def square_images(self, frame):
-        # Recognizer crops, by game square
-        return self.in_game(square_images(frame, self.calibration))
-
-    def grab(self):
-        """
-        Last camera frame, the denoised shrunk frame for the detection and its piece masks.
-        Every new camera frame is compared with the average: if it differs, something moved and the average
-        starts over from it
-        """
-
-        frames = self.camera.grab_all()
-        if self.detector is None:
-            self.detector = Detector(self.calibration, frames[-1].shape)
-            self.side_reader = SideReader(self.detector.H)
-        now = time.time()
-        for frame in frames:
-            small = self.detector.shrink(frame)
-            if self.still is None or self.detector.is_moving(self.still, self.detector.gray(small)):
-                self.average.reset()
-                self.last_motion = now
-            self.average.add(small, now)
-            image = self.average.mean()
-            self.still = self.detector.gray(image)
-        return frames[-1], image, self.detector.masks(image)
+    def game_probs(self, probs):
+        # The 8 x 8 x 13 recognition as (64, 13), by game square
+        probs = probs.reshape(64, len(LABELS))
+        return probs if self.human_side == chess.WHITE else probs[::-1]
 
     def look(self):
-        # Next step at VISION_FPS: last camera frame, denoised shrunk frame, masks and seconds settled (negative if not yet)
+        # Next step at VISION_FPS at most: the last camera frame recognized, settled or not
         time.sleep(max(0, self.next_step - time.time()))
         self.next_step = time.time() + 1 / config.VISION_FPS
 
-        frame, image, masks = self.grab()
-        settled_for = time.time() - self.last_motion - config.SETTLE_SECONDS
+        frames = self.camera.grab_all()
+        self.calibration.check_size(frames[-1])
+        now = time.time()
+        self.motion.add(frames, now)
+        settled_for = self.motion.settled_for(now)
         if self.moving != (settled_for < 0):
             self.moving = settled_for < 0
             log.debug("Something is moving on the board" if self.moving else "The board settled")
-        return frame, image, masks, settled_for
+
+        probs, detections = self.recognizer.inference(frames[-1])
+        return Result(frame=frames[-1], detections=detections, probs=probs, settled=settled_for >= 0, settled_for=max(settled_for, 0))
 
     def wait_for_my_color(self):
         """
@@ -157,76 +172,54 @@ class Vision:
         """
         reported = False
         while True:
-            _, _, masks, settled_for = self.look()
-            if settled_for < 0:
+            result = self.look()
+            self.last = result
+            if not result.settled:
                 continue
-            self.sides = self.side_reader.read(masks)
-            log.debug("Sides score %+.2f, threshold %.2f", self.sides.score, config.SIDES_THRESHOLD)
-            if self.sides.human is not None:
-                self.human_side = self.sides.human
+            color = self.color.estimate(result.frame)
+            log.debug("Sides score %+.2f, threshold %.2f", self.color.score, config.SIDES_THRESHOLD)
+            if color is not None:
+                self.human_side = color
                 log.info("Read %s on your side, %s on the robot's (score %+.2f)",
-                         chess.COLOR_NAMES[self.human_side], chess.COLOR_NAMES[not self.human_side], self.sides.score)
+                         chess.COLOR_NAMES[self.color.player_color], chess.COLOR_NAMES[self.color.opponent_color], self.color.score)
                 return self.human_side
-            if settled_for > config.REPORT_SECONDS and not reported:
-                status.say("Cannot tell the colors apart: set up the pieces for a new game, white on one side and black on the other", logging.WARNING)
+            if result.settled_for > config.REPORT_SECONDS and not reported:
+                log.warning("Cannot tell the colors apart: set up the pieces for a new game, white on one side and black on the other")
                 reported = True
 
     def start(self):
-        # Start watching, the current frame becomes the reference
-        _, _, self.reference = self.grab()
-        self.last_motion = time.time()
         self.early_move = None
-        self.last = None
         log.info("Watching the board for moves, %s on your side", chess.COLOR_NAMES[self.human_side])
 
-    def confirm(self, result):
-        # The result's frame becomes the new reference
-        self.reference = result.masks
-
-    def step(self, unseen=0):
-        """
-        Look at one frame. unseen: how many of the last moves on the board the reference doesn't show yet (the robot's)
-        """
-        frame, image, masks, settled_for = self.look()
-        changes = self.detector.changes(self.reference, masks, self.human_side)
-        result = Result(frame=frame, image=image, masks=masks, changes=changes)
-        if settled_for >= 0:
-
-            result.settled, result.settled_for = True, settled_for
-
-            # TODO replace yesman with proper inference
-            # result.probs = self.recognizer.predict(self.square_images(frame))
-            result.probs = self.recognizer.yesman(self.square_images(frame))
-
-            match = match_move(self.board, changes, result.probs, unseen)
-            result.move, result.wrong, result.expected, result.fit = match.move, match.wrong, match.expected, match.fit
+    def step(self):
+        # Look at one frame, and match it once the board settled
+        result = self.look()
+        if result.settled:
+            match = match_move(self.board, self.game_probs(result.probs))
+            result.move, result.wrong, result.expected = match.move, match.wrong, match.expected
         self.last = result
         return result
 
     def report(self, result):
-        # Warn once if the board stays wrong for a while, put the status back once it looks right
+        # Warn once if the board stays wrong for a while, and once it looks right again
         if result.wrong and result.settled_for > config.REPORT_SECONDS and result.wrong != self.reported:
-            status.say(f"Check the board: {describe(result)}", logging.WARNING)
+            log.warning(f"Check the board: {describe(result)}")
             self.reported = result.wrong
         elif self.reported and result.settled and not result.wrong:
             log.info("The board looks right again")
-            status.say(self.waiting)
             self.reported = None
 
     def wait_for_move(self, stop=lambda: False):
         # Return the next legal move (not pushed), None if stop() is true
-        self.reported, self.waiting = None, status.text
+        self.reported = None
         while not stop():
             if self.early_move:
                 move, self.early_move = self.early_move, None
                 return move  # seen with the robot's move
             result = self.step()
             if result.move:
-                self.confirm(result)
                 log.info("Seen %s on the board", self.board.san(result.move))
                 return result.move
-            if result.settled and not result.wrong:
-                self.confirm(result)  # refresh the reference against slow light changes
             self.report(result)
         return None
 
@@ -235,11 +228,10 @@ class Vision:
         Wait until the robot's last move shows on the board.
         If we already replied, our move is kept for the next wait_for_move()
         """
-        self.reported, self.waiting = None, status.text
+        self.reported = None
         while True:
-            result = self.step(unseen=1)
+            result = self.step()
             if result.settled and not result.wrong:
-                self.confirm(result)
                 self.early_move = result.move
                 log.info("Seen the robot's move on the board")
                 if result.move:
