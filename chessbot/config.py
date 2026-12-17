@@ -115,12 +115,12 @@ ARM_JOINT_OFFSETS = {
     "wrist_roll": 0.0,
 }
 ARM_JOINT_SIGNS = {
-    "shoulder_pan": 1,
-    "shoulder_lift": 1,
-    "elbow_flex": 1,
-    "wrist_flex": 1,
+    "shoulder_pan": -1,
+    "shoulder_lift": -1,
+    "elbow_flex": -1,
+    "wrist_flex": -1,
     "wrist_roll": 1,
-    "gripper": 1,  # +1 if LeRobot's 100 is the upper end of the URDF range (closed)
+    "gripper": -1,  # +1 if LeRobot's 100 is the upper end of the URDF range (closed)
 }
 
 ARM_SPEED = 60  # max joint speed in degrees per second
