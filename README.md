@@ -99,7 +99,7 @@ The checkerboard is symmetric, so the calibration cannot tell the white side fro
 | `chessbot/vision/color/` | Player color: which color is on our side of the board, read before each game |
 | `chessbot/vision/recognition/` | Piece recognition: the YOLO detector, placing its boxes on the squares, collection of the training frames and training |
 | `chessbot/notebooks/` | Preliminary studies behind the design choices |
-| `chessbot/manipulation/` | Plays a move with the arm: `manipulator.py` turns it into pick-and-places (not connected yet: the moves are logged), `kinematics.py` computes the joint angles that reach a square, from the arm's URDF |
+| `chessbot/manipulation/` | Plays a move with the arm: `manipulator.py` turns it into pick-and-places (not connected yet: the moves are logged), `kinematics.py` computes the joint angles that reach a square, from the arm's URDF, `arm.py` drives the servos |
 | `chessbot/dashboard/` | Web dashboard: the game, the camera streams with what the vision sees, the collection of training frames, the logs. It reads them from the other blocks on its own |
 | `hardware/` | Physical parts |
 | `hardware/chessboard/` | Printable board generator |
@@ -119,6 +119,12 @@ Create the environment, then run everything from the repository root. Calibratio
 ```bash
 mamba env create -f environment.yml
 mamba activate chessbot
+```
+
+That's all the Pi needs. On the PC, add the simulation and the notebooks:
+
+```bash
+pip install -r requirements-pc.txt
 ```
 
 All the settings are in `chessbot/config.py`, starting from the cameras to use (`TOP_CAMERA_INDEX` and `WRIST_CAMERA_INDEX`, the N of `/dev/videoN`). The command line of each script only takes what changes from one run to the next.
@@ -159,7 +165,7 @@ It builds the YOLO dataset from the shots, keeping every 5th layout aside, fine-
 
 ### Watching the arm in simulation
 
-You can watch the arm in simulation:
+On the PC, you can watch the arm in simulation:
 
 ```bash
 python -m mujoco.viewer --mjcf hardware/arm/arm.xml
@@ -169,6 +175,34 @@ By default this applies random joint targets, don't worry if the arm goes crazy.
 
 ```bash
 python -m chessbot.manipulation.kinematics e2 e4 e6 e8
+```
+
+### Arm
+
+The motors are 7.4 V STS3215: power the servo board with the 5 V supply. The 12 V one is for 12 V motors and would damage these. Connect the board by USB and find its port with `lerobot-find-port`, then set it in `config.py` (`ARM_PORT`).
+
+Each motor needs its id, from 1 (`shoulder_pan`) to 6 (`gripper`). If they were never set, connect one motor at a time when asked:
+
+```bash
+lerobot-setup-motors --robot.type=so101_follower --robot.port=/dev/ttyACM0
+```
+
+Check that all six answer and that the supply voltage is right:
+
+```bash
+python -m chessbot.manipulation.arm status
+```
+
+Calibrate as in LeRobot's SO-101 guide: hold the arm in the middle of its range, then move every joint through its whole range, up to its mechanical stops (the motors will stop there). The calibration goes in `chessbot/manipulation/data/chessbot.json`.
+
+```bash
+python -m chessbot.manipulation.arm calibrate
+```
+
+LeRobot puts the 0 of each joint in the middle of the range swept by hand, while the kinematics use the angles of the URDF: `ARM_JOINT_OFFSETS` in `config.py` is the middle of each range in the URDF, `ARM_JOINT_SIGNS` the direction of each motor. On the PC, with the torque off, move the arm by hand and watch the joint angles and the square under the gripper: with `--viewer` the simulated arm copies the real one, and a joint turning the other way needs a -1 in `ARM_JOINT_SIGNS`.
+
+```bash
+python -m chessbot.manipulation.arm watch --viewer
 ```
 
 ### Playing

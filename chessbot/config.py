@@ -97,6 +97,38 @@ TRAIN_BATCH = 8
 
 ARM_MODEL = Path("hardware/arm/arm.urdf")  # arm geometry for the inverse kinematics
 
+# Servo bus of the arm (find it with lerobot-find-port). The LeRobot calibration is saved as <ARM_ID>.json in ARM_CALIBRATION_DIR
+ARM_PORT = "/dev/ttyACM0"
+ARM_ID = "chessbot"
+ARM_CALIBRATION_DIR = Path("chessbot/manipulation/data")
+
+# From LeRobot's joint angles to the URDF's: URDF angle = offset + sign * LeRobot angle, in degrees.
+# LeRobot's 0 is the middle of the range swept by hand in the calibration, so the offset is the middle of
+# the mechanical range in the URDF, measured on the CAD. wrist_roll turns freely: its 0 is the pose held at
+# the start of the calibration. Sign: +1 if the motor turns as the URDF joint.
+# Check them with `python -m chessbot.manipulation.arm watch --viewer`
+ARM_JOINT_OFFSETS = {
+    "shoulder_pan": 0.0,
+    "shoulder_lift": -90.2,
+    "elbow_flex": 96.8,
+    "wrist_flex": 0.0,
+    "wrist_roll": 0.0,
+}
+ARM_JOINT_SIGNS = {
+    "shoulder_pan": 1,
+    "shoulder_lift": 1,
+    "elbow_flex": 1,
+    "wrist_flex": 1,
+    "wrist_roll": 1,
+    "gripper": 1,  # +1 if LeRobot's 100 is the upper end of the URDF range (closed)
+}
+
+ARM_SPEED = 60  # max joint speed in degrees per second
+ARM_ACCELERATION = 20  # motor acceleration register, 1 (gentle) to 254 (fastest)
+
+# The motors are 7.4 V STS3215: torque is refused above this supply voltage, read by the motors
+ARM_MAX_VOLTAGE = 8.4
+
 # Arm base in the board frame: origin at the board centre, x from file a to h, y from rank 1 to 8.
 # ARM_POSITION is the pan axis (x, y) in metres, ARM_YAW where the arm points with pan at 0, in degrees
 # from the x axis (-90: towards rank 1)

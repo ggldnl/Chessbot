@@ -77,6 +77,17 @@ def wrap(angle):
     return (angle + np.pi) % (2 * np.pi) - np.pi
 
 
+def fit(angle, limits):
+    # The turn of angle that lies within limits (ranges can pass half a turn), None if none does
+    angle = wrap(angle)
+    if limits is None:
+        return angle
+    for turn in [angle, angle - 2 * np.pi, angle + 2 * np.pi]:
+        if limits[0] - 1e-9 <= turn <= limits[1] + 1e-9:
+            return turn
+    return None
+
+
 def angle_of(v):
     # Angle of a (forward, up) vector
     return np.arctan2(v[1], v[0])
@@ -84,11 +95,12 @@ def angle_of(v):
 
 class Arm:
 
-    def __init__(self, path=config.ARM_MODEL):
-        # Measure joints and links in the zero pose
+    def __init__(self, path=config.ARM_MODEL, limits=None):
+        # Measure joints and links in the zero pose. limits ({joint: (low, high)}, radians) replace the URDF
+        # ones, like the ranges of the real arm from ArmDriver.limits(). A joint without limits is free
         self.chain = load_chain(path)
         self.tip = self.chain[-1]["name"]  # joint of the grip link
-        self.limits = {joint["name"]: joint["limits"] for joint in self.chain if joint["axis"] is not None}
+        self.limits = {joint["name"]: joint["limits"] for joint in self.chain if joint["axis"] is not None} | (limits or {})
         zero = forward(self.chain, {})
 
         def position(name):
@@ -153,9 +165,9 @@ class Arm:
             lift = upper_arm - self.upper_arm_angle
             elbow = forearm - self.forearm_angle - lift
             wrist_flex = turn - lift - elbow
-            angles = {PAN: pan * self.sign[PAN], LIFT: lift * self.sign[LIFT], ELBOW: elbow * self.sign[ELBOW], WRIST: wrist_flex * self.sign[WRIST]}
-            angles = {name: wrap(angle) for name, angle in angles.items()} | {ROLL: roll}
-            if all(self.limits[name][0] - 1e-9 <= angle <= self.limits[name][1] + 1e-9 for name, angle in angles.items()):
+            angles = {PAN: pan * self.sign[PAN], LIFT: lift * self.sign[LIFT], ELBOW: elbow * self.sign[ELBOW], WRIST: wrist_flex * self.sign[WRIST], ROLL: roll}
+            angles = {name: fit(angle, self.limits[name]) for name, angle in angles.items()}
+            if all(angle is not None for angle in angles.values()):
                 return angles
         raise ValueError("needs joint angles beyond the limits")
 
