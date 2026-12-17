@@ -23,6 +23,8 @@ from chessbot.vision.board import BOARD_PX, square_center, view_to_board
 
 CROP_MARGIN = 10  # pixels added around the boxes of all the squares to make the crop
 
+_current = {}  # {path: (modification time, Calibration)}, for Calibration.current()
+
 
 @dataclass
 class Calibration:
@@ -36,8 +38,19 @@ class Calibration:
     @classmethod
     def load(cls, path=config.CALIBRATION_FILE):
         if not path.exists():
-            raise FileNotFoundError("No board calibration, run: python -m chessbot.vision.calibration.calibrate")
+            raise FileNotFoundError("No board calibration: calibrate the board on the dashboard's Board tab")
         return cls.from_json(json.loads(path.read_text()))
+
+    @classmethod
+    def current(cls, path=config.CALIBRATION_FILE):
+        # The saved calibration, None if there is none. The same object until the file changes, so that its
+        # top-down tables are kept, and a new calibration is picked up by everyone using it
+        if not path.exists():
+            return None
+        changed = path.stat().st_mtime
+        if _current.get(path, (None,))[0] != changed:
+            _current[path] = (changed, cls.load(path))
+        return _current[path][1]
 
     def save(self, path=config.CALIBRATION_FILE):
         path.parent.mkdir(parents=True, exist_ok=True)

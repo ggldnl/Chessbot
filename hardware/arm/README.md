@@ -23,12 +23,12 @@ The shoulder lift, elbow flex and wrist flex axes are parallel to y, so for a gi
 | `elbow_flex` | 0 to 180 | |
 | `wrist_flex` | -90 to 90 | |
 | `wrist_roll` | 0 to 180 | around the axis of the gripper |
-| `gripper` | -15 to 20 | positive closes: the fingertips touch at about 10, beyond that the gripper squeezes. At -15 they are about 16 mm apart |
+| `gripper` | -45 to -20 | positive closes: the fingertips touch at -20. At -41.5 (the 21.5 degrees of the calibrated range) they are about 18 mm apart |
 
 The names are the ones LeRobot uses for the motors of the SO-101.
 
 ## Grip point
 
-`grip` (a site in the MJCF, a link in the URDF) is the point where a piece is held: on the wrist roll axis, 3 mm above the fingertips, so rolling the wrist does not move it.
+`grip` (a site in the MJCF, a link in the URDF) is on the wrist roll axis, level with the fingertips, so rolling the wrist does not move it. Its x axis goes from the fixed finger to the moving one, its z axis out of the fingers. The flat inner faces of the fingers (the pads) cover the 10 mm above the fingertips.
 
-One finger is fixed and the other closes against it, so where a held piece sits depends on its size: its axis is on the closing line, r - 3.6 mm from `grip` towards the moving finger, r being the radius of the piece where it is gripped.
+One finger is fixed and the other closes against it, so where a held piece sits depends on its size: the inner face of the fixed finger is on the roll axis, so the piece's axis is on the closing line, r from `grip` towards the moving finger, r being the radius of the piece where it is gripped.

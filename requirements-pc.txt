@@ -1,6 +1,6 @@
 # Packages used only on the PC, on top of environment.yml (which is all the Pi needs):
 # mamba activate chessbot && pip install -r requirements-pc.txt
-mujoco  # arm simulation and viewer (README, python -m chessbot.manipulation.arm watch --viewer)
+mujoco  # arm simulation and viewer (README, Watching the arm in simulation)
 jupyter  # notebooks in chessbot/notebooks
 ipywidgets  # sliders in notebooks/detection.ipynb
 ultralytics  # notebooks/yolo_pieces.ipynb

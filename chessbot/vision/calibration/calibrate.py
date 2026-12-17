@@ -1,5 +1,5 @@
 """
-Calibrates the top camera on the empty board, and saves the calibration (see calibration.py).
+Calibrates the top camera on the empty board (see calibration.py), from the dashboard's Board tab.
 
 OpenCV finds the 7 x 7 corners where four squares meet, and cv2.calibrateCamera fits the camera to them: one
 view is enough for a reduced model, the focal length and one coefficient of radial distortion, with the
@@ -9,13 +9,9 @@ board at an angle: if it looks almost straight down, set CAMERA_FOCAL_PX in conf
 The board is symmetric, so the squares are named as if white were on the human's side: rank 1 is the row at
 the top of the camera image, and a1 must be a dark square.
 
-Run it with the empty board, then check data/calibration_preview.png: on the left the lines must lie on the
-lines between the squares, the outer ones included, on the right the top-down view must show the board
-straight, with the robot's side at the bottom and a1-h1 at the top. Run it again whenever the camera or the
-board move.
-
-Usage:
-    python -m chessbot.vision.calibration.calibrate
+Check the preview before saving: on the left the lines must lie on the lines between the squares, the outer
+ones included, on the right the top-down view must show the board straight, with the robot's side at the
+bottom and a1-h1 at the top. Calibrate again whenever the camera or the board move.
 """
 
 import chess
@@ -25,7 +21,6 @@ import numpy as np
 from chessbot import config
 from chessbot.vision.board import draw_squares, square_center
 from chessbot.vision.calibration.calibration import Calibration
-from chessbot.vision.camera import Camera
 
 
 def find_corners(gray):
@@ -118,39 +113,35 @@ def preview(frame, calibration):
 
 
 def describe(calibration, error):
-    # Print the camera model, to check it
+    # The camera model in a few lines, to check it
     width, height = calibration.size
     fov_x = np.degrees(2 * np.arctan(width / 2 / calibration.focal))
     fov_y = np.degrees(2 * np.arctan(height / 2 / calibration.focal))
-    print(f"Reprojection error {error:.2f} px: a few tenths is good, several pixels means the model does not fit")
-    print(f"Focal length {calibration.focal:.0f} px, field of view {fov_x:.0f} x {fov_y:.0f} degrees, distortion k1 {calibration.dist[0]:+.3f}")
-
     x, y, z = calibration.camera_position()
     file, rank = int(np.floor(x / config.SQUARE_SIZE + 4)), int(np.floor(y / config.SQUARE_SIZE + 4))
     below = chess.square_name(chess.square(file, rank)) if 0 <= file < 8 and 0 <= rank < 8 else "outside the board"
-    print(f"Camera {z / config.SQUARE_SIZE:.1f} squares above the board, straight above: {below}")
+    return [
+        f"Reprojection error {error:.2f} px: a few tenths is good, several pixels means the model does not fit",
+        f"Focal length {calibration.focal:.0f} px, field of view {fov_x:.0f} x {fov_y:.0f} degrees, distortion k1 {calibration.dist[0]:+.3f}",
+        f"Camera {z / config.SQUARE_SIZE:.1f} squares above the board, straight above: {below}",
+    ]
 
 
-def main():
-    frame = Camera(config.TOP_CAMERA_INDEX, config.TOP_CAMERA_ROTATION).grab()
-    config.CALIBRATION_FRAME.parent.mkdir(parents=True, exist_ok=True)
-    cv2.imwrite(str(config.CALIBRATION_FRAME), frame)
-
+def check(frame):
+    # Calibration of a frame of the empty board and the lines describing it, RuntimeError if it cannot be made
     calibration, error = calibrate(frame)
     if calibration is None:
-        print(f"Board not found: is it empty and all in view? Check the camera image in {config.CALIBRATION_FRAME}")
-        return
+        raise RuntimeError("Board not found: is it empty and all in view?")
     if calibration.camera_position()[2] <= 0:
-        print("The camera comes out below the board: the corners were found mirrored, try again")
-        return
-    describe(calibration, error)
+        raise RuntimeError("The camera comes out below the board: the corners were found mirrored, try again")
+    report = describe(calibration, error)
     if not dark_is_darker(frame, calibration):
-        print("Warning: a1 and the squares of its color are brighter than the others: turn the board by 90 degrees, a light square at the right of each player")
+        report.append("Warning: a1 and the squares of its color are brighter than the others: turn the board by 90 degrees, a light square at the right of each player")
+    return calibration, report
 
+
+def save(frame, calibration):
+    # The calibration, with the frame it was made on and its preview next to it
     calibration.save()
+    cv2.imwrite(str(config.CALIBRATION_FRAME), frame)
     cv2.imwrite(str(config.CALIBRATION_PREVIEW), preview(frame, calibration))
-    print(f"Calibration saved, check {config.CALIBRATION_PREVIEW}")
-
-
-if __name__ == "__main__":
-    main()

@@ -19,10 +19,10 @@ COMPUTER_LEVEL = 3  # 1 (weakest) to 8 (strongest), only used against the comput
 
 # Cameras
 
-TOP_CAMERA_INDEX = 2  # /dev/videoN, the camera above the board
+TOP_CAMERA_INDEX = 0  # /dev/videoN, the camera above the board
 TOP_CAMERA_ROTATION = 180  # degrees clockwise (0, 90, 180 or 270) that turn its image upright
 
-WRIST_CAMERA_INDEX = 0  # the camera in the gripper, None while it is not connected
+WRIST_CAMERA_INDEX = 2  # the camera in the gripper, None while it is not connected
 WRIST_CAMERA_ROTATION = 180  # degrees clockwise (0, 90, 180 or 270) that turn its image upright
 
 CAMERA_WIDTH = 1280  # ignored if the camera does not support it
@@ -54,7 +54,7 @@ MOTION_AREA = 0.1  # area of the board changed above which something is moving, 
 # bound each channel. Hue is a circle cut at red, 179 is next to 0: with hue_wraps the hues outside low..high
 # are taken instead, for a color across the cut. The board must stay out of both: its squares have no color
 # (low saturation). The pieces can have any color: the rest of the code only knows them as white and black.
-# Tune them with notebooks/detection.ipynb, check them on the dashboard's masks feed
+# Tune them with notebooks/detection.ipynb
 PIECE_COLORS = {
     "white": {"low": (50, 40, 100), "high": (100, 255, 255), "hue_wraps": False},
     "black": {"low": (6, 80, 120), "high": (169, 255, 255), "hue_wraps": True},
@@ -69,14 +69,15 @@ SIDES_THRESHOLD = 0.05
 SQUARE_SIZE = 0.025  # square side on the real board, in metres
 
 # Piece sizes in metres, measure them on your set. height: total height, radius: of the base, their widest
-# part, grasp: height where the gripper holds it
+# part, grasp: height where the gripper holds it, grip_radius: of the piece where the finger pads hold it, its
+# widest within ARM_PAD under and over the grasp height (the grip_radius values are estimates: measure them)
 PIECES = {
-    "pawn": {"height": 0.034, "radius": 0.010, "grasp": 0.019},
-    "knight": {"height": 0.039, "radius": 0.011, "grasp": 0.020},
-    "bishop": {"height": 0.044, "radius": 0.011, "grasp": 0.027},
-    "rook": {"height": 0.037, "radius": 0.011, "grasp": 0.027},
-    "queen": {"height": 0.046, "radius": 0.012, "grasp": 0.032},
-    "king": {"height": 0.046, "radius": 0.012, "grasp": 0.032},
+    "pawn": {"height": 0.034, "radius": 0.010, "grasp": 0.019, "grip_radius": 0.007},
+    "knight": {"height": 0.039, "radius": 0.011, "grasp": 0.020, "grip_radius": 0.008},
+    "bishop": {"height": 0.044, "radius": 0.011, "grasp": 0.027, "grip_radius": 0.007},
+    "rook": {"height": 0.037, "radius": 0.011, "grasp": 0.027, "grip_radius": 0.009},
+    "queen": {"height": 0.046, "radius": 0.012, "grasp": 0.032, "grip_radius": 0.008},
+    "king": {"height": 0.046, "radius": 0.012, "grasp": 0.032, "grip_radius": 0.008},
 }
 
 # Piece recognition (YOLO)
@@ -106,7 +107,7 @@ ARM_CALIBRATION_DIR = Path("chessbot/manipulation/data")
 # LeRobot's 0 is the middle of the range swept by hand in the calibration, so the offset is the middle of
 # the mechanical range in the URDF, measured on the CAD. wrist_roll turns freely: its 0 is the pose held at
 # the start of the calibration. Sign: +1 if the motor turns as the URDF joint.
-# Check them with `python -m chessbot.manipulation.arm watch --viewer`
+# Check them on the dashboard's Arm tab: with the torque off, the 3D arm must follow the real one moved by hand
 ARM_JOINT_OFFSETS = {
     "shoulder_pan": 0.0,
     "shoulder_lift": -90.2,
@@ -124,6 +125,12 @@ ARM_JOINT_SIGNS = {
 }
 
 ARM_SPEED = 60  # max joint speed in degrees per second
+ARM_CLEARANCE = 0.10  # height of the fingertips above the board when moving between squares, metres
+ARM_PAD = 0.005  # middle of the finger pads above the fingertips: a piece is held there, at its grasp height
+
+# Where the fingertips really had to be commanded to touch the centre of a square, saved from the dashboard
+# (Compensation, on the Arm tab): to learn how much the arm sags
+ARM_CORRECTIONS_FILE = Path("chessbot/manipulation/data/corrections.json")
 ARM_ACCELERATION = 20  # motor acceleration register, 1 (gentle) to 254 (fastest)
 
 # The motors are 7.4 V STS3215: torque is refused above this supply voltage, read by the motors

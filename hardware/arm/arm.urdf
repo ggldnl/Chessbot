@@ -249,18 +249,18 @@
   </link>
   <link name="moving_finger">
     <inertial>
-      <origin xyz="-0.003953481 -0.005656859 0.016546575" rpy="0 0 0" />
-      <mass value="0.00653519" />
-      <inertia ixx="9.22451e-07" iyy="9.69057e-07" izz="4.8082e-07" ixy="0" iyz="0" ixz="3.89477e-07" />
+      <origin xyz="0.013455557 0 0.031169523" rpy="0 0 0" />
+      <mass value="0.0048469" />
+      <inertia ixx="1.55534e-06" iyy="1.60239e-06" izz="3.4663e-07" ixy="0" iyz="0" ixz="-4.8006e-07" />
     </inertial>
     <visual name="moving_finger_visual">
-      <origin xyz="0.001348636 -0.015656859 -0.003705341" rpy="-1.570796327 -0.34906585 0" />
+      <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
         <mesh filename="meshes/moving_finger.stl" scale="0.001 0.001 0.001" />
       </geometry>
     </visual>
     <collision name="moving_finger_collision">
-      <origin xyz="0.001348636 -0.015656859 -0.003705341" rpy="-1.570796327 -0.34906585 0" />
+      <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
         <mesh filename="meshes/moving_finger.stl" scale="0.001 0.001 0.001" />
       </geometry>
@@ -268,18 +268,18 @@
   </link>
   <link name="fixed_finger">
     <inertial>
-      <origin xyz="-0.033725104 0.005656855 0.002272815" rpy="0 0 0" />
-      <mass value="0.0122209" />
-      <inertia ixx="6.1825e-07" iyy="5.5152e-06" izz="5.71021e-06" ixy="0" iyz="0" ixz="-6.01884e-07" />
+      <origin xyz="0.012536078 0 0.047066139" rpy="0 0 0" />
+      <mass value="0.00774715" />
+      <inertia ixx="4.68467e-06" iyy="4.59149e-06" izz="3.84595e-07" ixy="0" iyz="0" ixz="-6.97149e-07" />
     </inertial>
     <visual name="fixed_finger_visual">
-      <origin xyz="0.00394315 -0.004343145 0" rpy="-1.570796327 -1.570796327 0" />
+      <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
         <mesh filename="meshes/fixed_finger.stl" scale="0.001 0.001 0.001" />
       </geometry>
     </visual>
     <collision name="fixed_finger_collision">
-      <origin xyz="0.00394315 -0.004343145 0" rpy="-1.570796327 -1.570796327 0" />
+      <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
         <mesh filename="meshes/fixed_finger.stl" scale="0.001 0.001 0.001" />
       </geometry>
@@ -356,20 +356,20 @@
     <parent link="gripper_motor" />
     <child link="moving_jaw" />
     <axis xyz="0 0 1" />
-    <limit lower="-0.261799" upper="0.349066" effort="1000000" velocity="1000000" />
+    <limit lower="-0.785398" upper="-0.349066" effort="1000000" velocity="1000000" />
   </joint>
   <joint name="moving_jaw_to_moving_finger" type="fixed">
-    <origin xyz="0.02072861 0.00152469 0.01299314" rpy="-1.570796327 0 0" />
+    <origin xyz="-0.018583665 0.051058194 0.018649999" rpy="1.570796327 0 0.349065851" />
     <parent link="moving_jaw" />
     <child link="moving_finger" />
   </joint>
   <joint name="gripper_to_fixed_finger" type="fixed">
-    <origin xyz="-0.01545 -0.01412847 0.0058363" rpy="-1.570796327 0 1.570796327" />
+    <origin xyz="0 -0.10238532 0.000179444" rpy="1.570796327 0 -3.141592654" />
     <parent link="gripper" />
     <child link="fixed_finger" />
   </joint>
   <joint name="gripper_to_grip" type="fixed">
-    <origin xyz="0 -0.08444 0" rpy="0 0 0" />
+    <origin xyz="0 -0.102385 0" rpy="1.570796327 0 0" />
     <parent link="gripper" />
     <child link="grip" />
   </joint>

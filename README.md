@@ -91,16 +91,16 @@ The checkerboard is symmetric, so the calibration cannot tell the white side fro
 | Folder | What it contains |
 |---|---|
 | `chessbot/` | The software of the robot, a Python package |
-| `chessbot/main.py` | Wires the blocks together and runs the game loop, the only one that changes the game board |
+| `chessbot/main.py` | Starts the dashboard and wires the blocks together. Runs the game loop, the only one that changes the game board |
 | `chessbot/config.py` | All the settings: Lichess token, time control, camera, thresholds, model file, ... |
 | `chessbot/game/` | `board.py`, the game board shared by every block, `lichess.py`, the Lichess client, and `chesscom_follow.py`, the chess.com prototype |
 | `chessbot/vision/` | `vision.py`, which watches the board and waits for moves, the camera, board geometry, the matcher |
-| `chessbot/vision/calibration/` | The calibration script and the calibration, the only access to the calibration file |
+| `chessbot/vision/calibration/` | Making the calibration, and the calibration itself, the only access to the calibration file |
 | `chessbot/vision/color/` | Player color: which color is on our side of the board, read before each game |
 | `chessbot/vision/recognition/` | Piece recognition: the YOLO detector, placing its boxes on the squares, collection of the training frames and training |
 | `chessbot/notebooks/` | Preliminary studies behind the design choices |
-| `chessbot/manipulation/` | Plays a move with the arm: `manipulator.py` turns it into pick-and-places (not connected yet: the moves are logged), `kinematics.py` computes the joint angles that reach a square, from the arm's URDF, `arm.py` drives the servos |
-| `chessbot/dashboard/` | Web dashboard: the game, the camera streams with what the vision sees, the collection of training frames, the logs. It reads them from the other blocks on its own |
+| `chessbot/manipulation/` | Plays a move with the arm: `manipulator.py` turns it into pick-and-places (not connected yet: the moves are logged), `kinematics.py` computes the joint angles that reach a square, from the arm's URDF, `arm.py` drives the servos, `control.py` runs the arm from the dashboard |
+| `chessbot/dashboard/` | Web dashboard, one tab per panel in `panels/`: the game, the board calibration, the collection of training frames, the arm. It reads the other blocks on its own |
 | `hardware/` | Physical parts |
 | `hardware/chessboard/` | Printable board generator |
 | `hardware/arm/` | Model of the arm (URDF and MJCF, with the meshes) |
@@ -131,29 +131,34 @@ All the settings are in `chessbot/config.py`, starting from the cameras to use (
 
 ### Calibration
 
-Measure the side of a square and, for each piece, its height, the radius of its base and the height where the gripper holds it, and set them in `config.py` (`SQUARE_SIZE`, `PIECES`). Then, with the board empty and the camera in its final position:
+Measure the side of a square and, for each piece, its height, the radius of its base, the height where the gripper holds it and its radius there, and set them in `config.py` (`SQUARE_SIZE`, `PIECES`). Then, with the board empty and the camera in its final position, press Calibrate on the dashboard's Board tab.
 
-```bash
-python -m chessbot.vision.calibration.calibrate
-```
+It shows the reprojection error (a few tenths of a pixel is good), the focal length and where the camera is, and a preview: on the left the lines must lie on the lines between the squares, the outer ones included, on the right the top-down view must show the board straight, oriented as the camera image (the robot's side at the bottom), with a1-h1 at the top, on our side. The orientation is found automatically. Save it if it looks right: the collection uses it right away, the game from the next one, and the live stream of the tab keeps drawing its lines on the board, to see that it still fits. The focal length can only be measured if the camera looks at the board at an angle: if it looks almost straight down, set `CAMERA_FOCAL_PX` in `config.py`. The calibration must be repeated every time the camera or the board move, and only holds for frames of the size it was made at.
 
-It prints the reprojection error (a few tenths of a pixel is good), the focal length and where the camera is. Open `chessbot/vision/calibration/data/calibration_preview.png`: on the left the lines must lie on the lines between the squares, the outer ones included, on the right the top-down view must show the board straight, oriented as the camera image (the robot's side at the bottom), with a1-h1 at the top, on our side. The orientation is found automatically. The focal length can only be measured if the camera looks at the board at an angle: if it looks almost straight down, set `CAMERA_FOCAL_PX` in `config.py`. The calibration must be repeated every time the camera or the board move, and only holds for frames of the size it was made at.
-
-The pieces can have any color: `PIECE_COLORS` in `config.py` sets which color counts as white and which as black, and the rest of the code only knows them as white and black. Check them on the dashboard's masks stream, with the pieces on the board: white pieces must be painted white, black ones black, the board untouched. If not, adjust `PIECE_COLORS`: `chessbot/notebooks/detection.ipynb` grabs a frame and has sliders for the range of each color, showing the pixels it takes.
+The pieces can have any color: `PIECE_COLORS` in `config.py` sets which color counts as white and which as black, and the rest of the code only knows them as white and black. To set them, `chessbot/notebooks/detection.ipynb` grabs a frame and has sliders for the range of each color, showing the pixels it takes.
 
 ### Dashboard
 
-The dashboard starts together with the game: open `http://<pi address>:8000` from a browser on the same network. It shows the board as python-chess sees it (the single source of truth) with the clocks, and the camera streams: the top camera, the wrist camera, the pieces YOLO finds, the top-down view with the piece recognized on each square, and the pixels taken for white and black pieces. The logs, newest first, say what the robot is doing or waiting for (setting up the pieces, your move, a square to check). Every board is shown from our side, with the squares named after the color we play. The images are never turned: the streams are shown from the robot's side, exactly as the vision gets them.
+Everything runs from the dashboard, started once on the Pi, also headless (over SSH, or as a service):
+
+```bash
+python -m chessbot.main
+```
+
+Open `http://<pi address>:8000` from a browser on the same network. Its tabs:
+
+- **Game**: the board as python-chess sees it (the single source of truth) with the clocks, the button that starts a game, and the camera streams: the top camera, the wrist camera, the pieces YOLO finds, the top-down view with the piece recognized on each square.
+- **Board**: the calibration of the top camera, and the pixels taken for white and black pieces.
+- **Collect**: the training frames of the piece detector.
+- **Arm**: the arm in 3D, its calibration and its moves.
+
+The logs, newest first, are under every tab: they say what the robot is doing or waiting for (setting up the pieces, your move, a square to check), and why a button could not be done. Every board is shown from our side, with the squares named after the color we play. The images are never turned: the streams are shown from the robot's side, exactly as the vision gets them. A stream only runs while its tab is shown. The 3D view loads three.js from the internet, through the browser: without a connection the rest of the dashboard still works.
 
 ### Piece recognition
 
-The game needs a trained piece detector. Collect the training frames from the dashboard, with no game running:
+The game needs a trained piece detector. Collect the training frames on the dashboard's Collect tab, with no game running.
 
-```bash
-python -m chessbot.main --collect
-```
-
-The collect panel shows a random layout, with the box of each piece drawn on the camera image: set the pieces up inside their boxes and press Capture, which takes a few frames two seconds apart. Change what you can between them: the light, the way the pieces are turned. If a piece was on the wrong square, Drop last forgets the layout. YOLO needs to see each piece on many squares, or it learns where the pieces stand instead of what they look like: aim for some hundred layouts, with a few of one piece only and of the empty board (0 pieces). The frames go in `chessbot/vision/recognition/data/shots/`, each with the calibration it was taken with, so the camera can be calibrated again between sessions.
+It shows a random layout, with the box of each piece drawn on the camera image: set the pieces up inside their boxes and press Capture, which takes a few frames two seconds apart. Change what you can between them: the light, the way the pieces are turned. If a piece was on the wrong square, Drop last forgets the layout. YOLO needs to see each piece on many squares, or it learns where the pieces stand instead of what they look like: aim for some hundred layouts, with a few of one piece only and of the empty board (0 pieces). The frames go in `chessbot/vision/recognition/data/shots/`, each with the calibration it was taken with, so the camera can be calibrated again between sessions.
 
 Train on the PC (epochs and the rest are in `config.py`), then copy the `chessbot/vision/recognition/data/pieces_yolo_ncnn_model/` folder to the Pi:
 
@@ -193,17 +198,17 @@ Check that all six answer and that the supply voltage is right:
 python -m chessbot.manipulation.arm status
 ```
 
-Calibrate as in LeRobot's SO-101 guide: hold the arm in the middle of its range, then move every joint through its whole range, up to its mechanical stops (the motors will stop there). Power the arm when it is already in the middle pose: once powered the motors count past a full turn, so a joint whose middle is near the 0 of its encoder (a horn mounted off-centre) can cross it on the way and read out of range. The calibration goes in `chessbot/manipulation/data/chessbot.json`.
+The rest is on the dashboard's Arm tab, where the CAD model of the arm mirrors the real one, on the board placed as `ARM_POSITION` and `ARM_YAW` say. The STOP button holds the arm where it is at any moment.
 
-```bash
-python -m chessbot.manipulation.arm calibrate
-```
+Calibrate as in LeRobot's SO-101 guide: hold the arm in the middle of its range, wrist_roll at its URDF zero, and press Start (the torque goes off), then move every joint through its whole range, up to its mechanical stops (the motors will stop there), watching the table of the positions, and press Finish. Power the arm when it is already in the middle pose: once powered the motors count past a full turn, so a joint whose middle is near the 0 of its encoder (a horn mounted off-centre) can cross it on the way and read out of range. The calibration goes in `chessbot/manipulation/data/chessbot.json`.
 
-LeRobot puts the 0 of each joint in the middle of the range swept by hand, while the kinematics use the angles of the URDF: `ARM_JOINT_OFFSETS` in `config.py` is the middle of each range in the URDF, `ARM_JOINT_SIGNS` the direction of each motor. On the PC, with the torque off, move the arm by hand and watch the joint angles and the square under the gripper: with `--viewer` the simulated arm copies the real one, and a joint turning the other way needs a -1 in `ARM_JOINT_SIGNS`.
+LeRobot puts the 0 of each joint in the middle of the range swept by hand, while the kinematics use the angles of the URDF: `ARM_JOINT_OFFSETS` in `config.py` is the middle of each range in the URDF, `ARM_JOINT_SIGNS` the direction of each motor. With the torque off, move the arm by hand: the 3D arm must follow it, and a joint turning the other way needs a -1 in `ARM_JOINT_SIGNS`.
 
-```bash
-python -m chessbot.manipulation.arm watch --viewer
-```
+Then the first moves, slowly (Speed is the degrees per second of the joint that turns the most), in the Compensation panel: Torque on, then Go to a square at a hover height (of the fingertips above the board, 1 mm by default): the arm rises to `ARM_CLEARANCE`, moves over the square and goes down, the wrist rolled so that the fingers are square to the board. A move where the model's grip point would dip under both ends is refused. Rest goes back to the pose the arm was in when the torque came on.
+
+Under its own weight the arm stays a little below the goal sent to the motors: the 3D view shows the goal as an orange ghost over the real arm. To measure how far off the arm is, go to a square and jog the fingertips until they just touch the board, so that a sheet of paper slid under them gets caught (z + if they touch already, z − otherwise), centre them on the square with x and y, square them to it with yaw, and Save: each one goes in `ARM_CORRECTIONS_FILE`, with where the fingertips are (on the board at the centre of the square), the point that had to be commanded instead, the yaw and the joint angles. Touching is easy to see, a height in the air is not.
+
+The Pick and place panel moves a piece between two squares: it opens the gripper, goes down until the finger pads are at the piece's grasp height, closes, lifts, takes it over the other square, puts it down and lets it go. Next step runs one step at a time, and in between the fingertips can be jogged in Compensation; Run does the steps left. The fixed finger goes down against the side of the piece, so `grip_radius` in `PIECES` must be the radius of the piece where it is held.
 
 ### Playing
 
@@ -216,7 +221,7 @@ python -m chessbot.main
 
 > Note: if you paste the token in `config.py`, do not commit it: anyone with the token can play on your account.
 
-Set up the pieces with the color you want to play on your side and press Enter in the terminal: as soon as the camera tells the colors apart, a game with that color is started. The robot's moves are printed: until the arm is connected, play them by hand on the board.
+Press Start a game on the dashboard's Game tab and set up the pieces with the color you want to play on your side: as soon as the camera tells the colors apart, a game with that color is started. The robot's moves are logged: until the arm is connected, play them by hand on the board. Abandon aborts the game on Lichess, or resigns it once it is too late to abort.
 
 > Note: the robot moves on our time, since the opponent's move has already been made online. Prefer long time controls with a generous increment.
 

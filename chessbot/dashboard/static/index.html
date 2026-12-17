@@ -4,53 +4,204 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Chessbot</title>
+  <link rel="icon" href="data:,">
   <link rel="stylesheet" href="style.css">
+  <!-- three.js and the URDF loader for the 3D view of the arm, from the browser's internet connection -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
+        "three/examples/jsm/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
+        "urdf-loader": "https://cdn.jsdelivr.net/npm/urdf-loader@0.12.6/src/URDFLoader.js"
+      }
+    }
+  </script>
 </head>
 <body>
   <header>
     <div class="brand"><span class="logo">&#9822;&#xFE0E;</span> Chessbot</div>
-    <div id="status" class="status lost"></div>
+    <nav>
+      <a href="#game">Game</a>
+      <a href="#board">Board</a>
+      <a href="#collect">Collect</a>
+      <a href="#arm">Arm</a>
+    </nav>
+    <div id="status" class="status"></div>
   </header>
 
   <main>
-    <section class="card game">
-      <h2>Game</h2>
-      <div id="clock-top" class="clock"></div>
-      <div id="game-board" class="board"></div>
-      <div id="clock-bottom" class="clock"></div>
-      <div id="moves" class="moves"></div>
-    </section>
-
-    <section class="card streams">
-      <h2>Streams <span id="vision-state" class="pill">no data</span></h2>
-      <div class="feeds">
-        <figure class="feed offline"><img id="feed-top" alt=""><figcaption>Top camera (robot's view)</figcaption></figure>
-        <figure class="feed offline"><img id="feed-wrist" alt=""><figcaption>Wrist camera</figcaption></figure>
-        <figure class="feed offline"><img id="feed-detections" alt=""><figcaption>Pieces found by YOLO, in the crop it sees (magenta)</figcaption></figure>
-        <figure class="feed offline square"><img id="feed-top-down" alt=""><figcaption>Top-down view: piece recognized on each square, confidence when below 0.9, squares to check in red</figcaption></figure>
-        <figure class="feed offline square"><img id="feed-masks" alt=""><figcaption>Pixels taken for white and black pieces, to tell the player's color</figcaption></figure>
-      </div>
-    </section>
-
-    <section id="collect" class="card collect off">
-      <h2>Collect training frames <span id="collect-state" class="pill">no collector</span></h2>
-      <div class="collect-body">
-        <figure class="feed offline"><img id="feed-collect" alt=""><figcaption>Set up the pieces in their boxes, then capture</figcaption></figure>
-        <div class="collect-side">
-          <figure>
-            <div id="layout-board" class="board small"></div>
-            <figcaption>Layout to set up, from your side, white on your side</figcaption>
-          </figure>
-          <div class="controls">
-            <label>Pieces <input id="layout-pieces" type="number" min="0" max="32" value="12"></label>
-            <button id="new-layout">New layout</button>
-            <button id="capture" class="primary">Capture</button>
-            <button id="drop">Drop last</button>
-          </div>
-          <div id="collect-counts" class="counts"></div>
+    <!-- Game -->
+    <div id="tab-game" class="tab two-columns">
+      <section class="card game">
+        <h2>Game <span id="game-state" class="pill">no game</span></h2>
+        <div id="clock-top" class="clock"></div>
+        <div id="game-board" class="board"></div>
+        <div id="clock-bottom" class="clock"></div>
+        <div class="controls">
+          <button id="game-start" class="primary">Start a game</button>
+          <button id="game-abandon">Abandon</button>
         </div>
+        <div id="moves" class="moves"></div>
+      </section>
+
+      <section class="card">
+        <h2>Streams <span id="vision-state" class="pill">no data</span></h2>
+        <div class="feeds">
+          <figure class="feed offline"><img data-feed="top" alt=""><figcaption>Top camera (robot's view)</figcaption></figure>
+          <figure class="feed offline"><img data-feed="wrist" alt=""><figcaption>Wrist camera</figcaption></figure>
+          <figure class="feed offline"><img data-feed="detections" alt=""><figcaption>Pieces found by YOLO, in the crop it sees (magenta)</figcaption></figure>
+          <figure class="feed offline square"><img data-feed="top-down" alt=""><figcaption>Top-down view: piece recognized on each square, confidence when below 0.9, squares to check in red</figcaption></figure>
+        </div>
+      </section>
+    </div>
+
+    <!-- Board calibration -->
+    <div id="tab-board" class="tab" hidden>
+      <section class="card">
+        <h2>Top camera <span id="board-state" class="pill"></span></h2>
+        <div class="feed-body">
+          <div id="board-view" class="fit">
+            <figure id="board-live" class="feed offline"><img data-feed="grid" alt=""><figcaption>Top camera feed with correction based on saved calibration</figcaption></figure>
+            <figure id="board-new" hidden><img id="board-preview" class="preview" alt=""><figcaption>New calibration, not saved yet: on the left the lines must lie on the lines between the squares, the outer ones included. On the right the board must look straight, the robot's side at the bottom, a1-h1 at the top</figcaption></figure>
+          </div>
+          <div class="side">
+            <p class="hint">Calibrate with the board empty and the camera in its final position, and again whenever the camera or the board move.</p>
+            <div class="controls"><button id="board-calibrate" class="primary">Calibrate</button></div>
+            <div id="board-pending" hidden>
+              <div id="board-report" class="report"></div>
+              <div class="controls">
+                <button id="board-save" class="primary">Save</button>
+                <button id="board-discard">Discard</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Collect training frames -->
+    <div id="tab-collect" class="tab" hidden>
+      <section class="card">
+        <h2>Collect training frames <span id="collect-state" class="pill"></span></h2>
+        <div class="feed-body">
+          <figure class="feed offline fit"><img data-feed="collect" alt=""><figcaption>Set up the pieces in their boxes, then capture</figcaption></figure>
+          <div class="side">
+            <figure>
+              <div id="layout-board" class="board small"></div>
+              <figcaption>Layout to set up, from your side, white on your side</figcaption>
+            </figure>
+            <div class="controls">
+              <label>Pieces <input id="layout-pieces" type="number" min="0" max="32" value="12"></label>
+              <button id="new-layout">New layout</button>
+              <button id="capture" class="primary">Capture</button>
+              <button id="drop">Drop last</button>
+            </div>
+            <div id="collect-counts" class="counts"></div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Arm -->
+    <div id="tab-arm" class="tab arm-tab" hidden>
+      <section class="card">
+        <h2>Arm <span id="arm-state" class="pill">not connected</span></h2>
+        <div id="arm-view" class="arm-view"></div>
+        <p class="hint">Solid: the real arm. Orange: the goal sent to the motors, the difference is the sag. Red dot: the target of the last square. Drag to turn, scroll to zoom.</p>
+        <figure class="feed offline"><img data-feed="wrist" alt=""><figcaption>Wrist camera</figcaption></figure>
+      </section>
+
+      <div class="arm-side">
+        <section class="card">
+          <h2>Control</h2>
+          <div class="controls">
+            <button id="arm-connect">Connect</button>
+            <button id="arm-disconnect">Disconnect</button>
+            <button id="arm-torque-on">Torque on</button>
+            <button id="arm-torque-off">Torque off</button>
+            <button id="arm-stop" class="danger">Stop</button>
+          </div>
+          <div class="controls">
+            <label>Speed <input id="arm-speed" type="number" min="1" max="60" value="20"> &deg;/s</label>
+            <label>Gripper <input id="arm-gripper" type="number" min="0" max="100" step="5" value="0"> % <span id="arm-gripper-open"></span></label>
+            <button id="arm-gripper-set">Set</button>
+          </div>
+          <table class="joints">
+            <thead><tr><th>Joint</th><th>Angle</th><th>Goal</th><th>V</th><th>&deg;C</th><th></th></tr></thead>
+            <tbody id="arm-joints"></tbody>
+          </table>
+          <div class="controls">
+            <label>Jog the joints by <input id="arm-jog-degrees" type="number" min="0.1" max="30" step="0.5" value="2"> &deg;</label>
+          </div>
+        </section>
+
+        <section class="card">
+          <h2>Compensation</h2>
+          <div id="arm-grip" class="report"></div>
+          <div class="controls">
+            <label>Square <input id="arm-square" type="text" value="e4" size="3"></label>
+            <label>Hover <input id="arm-height" type="number" min="0" max="150" step="0.5" value="1"> mm</label>
+            <button id="arm-goto" class="primary">Go</button>
+            <button id="arm-rest">Rest</button>
+          </div>
+          <p class="hint">Go takes the fingertips over the centre of the square, square to it, and down to the hover height above the board.
+            Under its own weight the arm sags: jog the fingertips until they just touch the board, so that a sheet of paper slid under them gets caught.
+            If they touch already, z + until they just leave it, otherwise z &minus; until they touch. Then centre them on the square with x and y,
+            square them to it with yaw, and save: what was commanded on top of the model is the sag. Save a few squares, near the arm and far from it.
+            Rest goes back to the pose of the arm when the torque came on.</p>
+          <div class="controls">
+            <label>Jog by <input id="arm-jog-mm" type="number" min="0.1" max="50" step="0.5" value="0.5"> mm</label>
+            <label>and <input id="arm-jog-yaw" type="number" min="0.1" max="45" step="0.5" value="1"> &deg;</label>
+          </div>
+          <div class="controls jog">
+            <button data-axis="x" data-sign="-1">x &minus;</button><button data-axis="x" data-sign="1">x +</button>
+            <button data-axis="y" data-sign="-1">y &minus;</button><button data-axis="y" data-sign="1">y +</button>
+            <button data-axis="z" data-sign="-1">z &minus;</button><button data-axis="z" data-sign="1">z +</button>
+            <button data-axis="yaw" data-sign="-1">yaw &minus;</button><button data-axis="yaw" data-sign="1">yaw +</button>
+          </div>
+          <p class="hint">Along the board: x towards file h, y towards rank 8, z up. Yaw + turns the fingers counterclockwise, seen from above.</p>
+          <div class="controls">
+            <span id="arm-offset" class="hint"></span>
+            <button id="arm-correction">Save</button>
+          </div>
+        </section>
+
+        <section class="card">
+          <h2>Pick and place <span id="arm-move-state" class="pill"></span></h2>
+          <div class="controls">
+            <label>From <input id="move-from" type="text" value="e2" size="3"></label>
+            <label>To <input id="move-to" type="text" value="e4" size="3"></label>
+            <label>Piece <select id="move-piece"></select></label>
+          </div>
+          <div class="controls">
+            <button id="move-step">Next step</button>
+            <button id="move-run" class="primary">Run</button>
+            <button id="move-reset">Reset</button>
+          </div>
+          <ol id="move-steps" class="steps"></ol>
+          <p class="hint">Opens the gripper, goes over the piece, down until the finger pads are at its grasp height (PIECES in config.py), closes on it,
+            lifts it, takes it over the other square, down, lets it go and lifts. The fixed finger goes down against the side of the piece:
+            grip_radius in PIECES must be its radius there. Next step does one step at a time, and in between the fingertips can be jogged in
+            Compensation. Run does the steps left. Stop holds the arm, and the step stopped starts again from there.</p>
+        </section>
+
+        <section class="card">
+          <h2>Calibration <span id="arm-calibration-state" class="pill"></span></h2>
+          <p class="hint">Hold the arm in the middle of its range, wrist_roll at its URDF zero, and start: the torque goes off.
+            Then move every joint but wrist_roll through its whole range, up to the mechanical stops, and finish.</p>
+          <div class="controls">
+            <button id="arm-calibration-start">Start</button>
+            <button id="arm-calibration-finish" class="primary">Finish</button>
+            <button id="arm-calibration-cancel">Cancel</button>
+          </div>
+          <table class="joints" id="arm-ranges" hidden>
+            <thead><tr><th>Motor</th><th>Min</th><th>Now</th><th>Max</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </section>
       </div>
-    </section>
+    </div>
 
     <section class="card logs">
       <h2>Logs</h2>
@@ -58,6 +209,7 @@
     </section>
   </main>
 
-  <script src="app.js"></script>
+  <div id="toasts" class="toasts"></div>
+  <script type="module" src="js/app.js"></script>
 </body>
 </html>
