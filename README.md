@@ -193,7 +193,7 @@ Check that all six answer and that the supply voltage is right:
 python -m chessbot.manipulation.arm status
 ```
 
-Calibrate as in LeRobot's SO-101 guide: hold the arm in the middle of its range, then move every joint through its whole range, up to its mechanical stops (the motors will stop there). The calibration goes in `chessbot/manipulation/data/chessbot.json`.
+Calibrate as in LeRobot's SO-101 guide: hold the arm in the middle of its range, then move every joint through its whole range, up to its mechanical stops (the motors will stop there). Power the arm when it is already in the middle pose: once powered the motors count past a full turn, so a joint whose middle is near the 0 of its encoder (a horn mounted off-centre) can cross it on the way and read out of range. The calibration goes in `chessbot/manipulation/data/chessbot.json`.
 
 ```bash
 python -m chessbot.manipulation.arm calibrate

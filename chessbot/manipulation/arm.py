@@ -2,7 +2,8 @@
 Driver of the real arm, a thin layer over LeRobot's SO-101 follower.
 
 The calibration is LeRobot's, as in the SO-101 guide: hold the arm in the middle of its range, then move
-every joint through its whole range. LeRobot reads the joints in degrees, 0 in the middle of the range
+every joint through its whole range. Power the arm already in the middle pose: the motors count past a
+full turn once powered, and a joint that crossed the 0 of its encoder on the way cannot be calibrated. LeRobot reads the joints in degrees, 0 in the middle of the range
 swept by hand (for wrist_roll, which turns freely, the pose held at the start), and the gripper from 0 to
 100 across its range. The motors stop at the ends of the swept ranges, which can be wider than half a turn.
 
@@ -10,6 +11,8 @@ Here the joints are given in radians as in the URDF, so that the angles of kinem
 they are: URDF angle = ARM_JOINT_OFFSETS + ARM_JOINT_SIGNS * LeRobot angle. The gripper stays in LeRobot's
 0-100.
 
+python -m chessbot.manipulation.arm scan  # only reads: which motors answer, at which ids and baud rate, what they hold
+python -m chessbot.manipulation.arm set-id 4 10  # change one motor's id, with the others connected
 python -m chessbot.manipulation.arm status  # supply voltage, temperatures and positions, no calibration needed
 python -m chessbot.manipulation.arm calibrate
 python -m chessbot.manipulation.arm watch --viewer  # torque off: move the arm by hand and see the angles
@@ -83,8 +86,34 @@ class ArmDriver:
         self.disconnect()
 
     def calibrate(self):
-        # LeRobot's interactive calibration, saved in ARM_CALIBRATION_DIR and written to the motors
-        self.robot.calibrate()
+        # LeRobot's SO-101 calibration (SOFollower.calibrate), saved in ARM_CALIBRATION_DIR and written to the
+        # motors, with a check: once powered the motors count past a full turn, so a joint moved across the 0
+        # of its encoder since power-up reads outside 0-4095, and its homing offset cannot be stored
+        from lerobot.motors import MotorCalibration
+        from lerobot.motors.feetech import OperatingMode
+
+        bus = self.bus
+        bus.disable_torque()
+        for name in bus.motors:
+            bus.write("Operating_Mode", name, OperatingMode.POSITION.value)
+        bus.reset_calibration()
+        input("Hold the arm in the middle of its range, wrist_roll at its URDF zero, and press ENTER...")
+        here = bus.sync_read("Present_Position", normalize=False)
+        crossed = {name: position for name, position in here.items() if not 0 <= position <= 4095}
+        if crossed:
+            raise RuntimeError(f"positions outside 0-4095: {crossed}. These joints crossed the 0 of their encoder since the arm was powered: "
+                               "power it off and on again while it is already in the middle pose, then calibrate without moving it first")
+        homings = bus.set_half_turn_homings()
+        print("Move every joint except wrist_roll through its whole range, up to the mechanical stops, one at a time: only its row must change. ENTER when done")
+        mins, maxes = bus.record_ranges_of_motion([name for name in bus.motors if name != "wrist_roll"])
+        mins["wrist_roll"], maxes["wrist_roll"] = 0, 4095  # it turns freely
+        self.robot.calibration = {
+            name: MotorCalibration(id=motor.id, drive_mode=0, homing_offset=homings[name], range_min=mins[name], range_max=maxes[name])
+            for name, motor in bus.motors.items()
+        }
+        bus.write_calibration(self.robot.calibration)
+        self.robot._save_calibration()
+        print(f"Calibration saved to {self.robot.calibration_fpath}")
 
     def status(self):
         # Per motor: supply voltage (V), temperature (°C), position (ticks)
@@ -158,6 +187,66 @@ def board_square(point):
     return chess.square_name(chess.square(file, rank)) if 0 <= file < 8 and 0 <= rank < 8 else None
 
 
+def scan():
+    # Only reads, writes nothing to the motors: pings every id at every baud rate, then prints what each
+    # motor holds, so that motors set up in the past can be checked before touching them
+    from lerobot.motors import Motor, MotorNormMode
+    from lerobot.motors.feetech import FeetechMotorsBus
+    from lerobot.motors.feetech.tables import MODEL_NUMBER_TABLE
+
+    expected = {i: name for i, name in enumerate(JOINTS + [GRIPPER], start=1)}  # the SO-101 ids
+    found = FeetechMotorsBus.scan_port(config.ARM_PORT)
+    if not found:
+        print(f"No motor answers on {config.ARM_PORT}: check the port, the supply and the cables")
+        return
+    registers = ["Model_Number", "Firmware_Major_Version", "Firmware_Minor_Version", "Torque_Enable", "Present_Voltage", "Max_Voltage_Limit", "Present_Temperature", "Present_Position", "Homing_Offset", "Min_Position_Limit", "Max_Position_Limit", "Operating_Mode", "Phase"]
+    for baudrate, ids in found.items():
+        bus = FeetechMotorsBus(config.ARM_PORT, {f"id{i}": Motor(i, "sts3215", MotorNormMode.DEGREES) for i in ids})
+        bus._connect(handshake=False)
+        bus.set_baudrate(baudrate)
+        print(f"\n{len(ids)} motors at {baudrate} baud{'' if baudrate == FeetechMotorsBus.default_baudrate else f' (LeRobot wants {FeetechMotorsBus.default_baudrate})'}")
+        for i in sorted(ids):
+            r = {name: bus.read(name, f"id{i}", normalize=False) for name in registers}
+            model = next((m for m, n in MODEL_NUMBER_TABLE.items() if n == r["Model_Number"]), r["Model_Number"])
+            print(f"id {i} ({expected.get(i, 'not an SO-101 id')}): {model}, firmware {r['Firmware_Major_Version']}.{r['Firmware_Minor_Version']}, "
+                  f"torque {'ON' if r['Torque_Enable'] else 'off'}, {r['Present_Voltage'] / 10} V (limit {r['Max_Voltage_Limit'] / 10} V), {r['Present_Temperature']} °C, "
+                  f"position {r['Present_Position']}, homing offset {r['Homing_Offset']}, limits {r['Min_Position_Limit']}-{r['Max_Position_Limit']}, "
+                  f"mode {r['Operating_Mode']}, phase {r['Phase']:#010b}")
+        bus.port_handler.closePort()
+    missing = [f"{i} ({name})" for i, name in expected.items() if not any(i in ids for ids in found.values())]
+    if missing:
+        print(f"\nMissing: {', '.join(missing)}. Two motors with the same id can also hide each other: they answer together")
+
+
+def set_id(old, new):
+    # Give the motor with id old the id new, on the connected bus: refused if old does not answer or new is
+    # taken, so that two motors never share an id. To swap two ids, go through a free one
+    from lerobot.motors import Motor, MotorNormMode
+    from lerobot.motors.feetech import FeetechMotorsBus
+    from lerobot.motors.motors_bus import get_address
+
+    if not 1 <= new <= 252:
+        raise ValueError(f"id {new} out of 1-252")
+    bus = FeetechMotorsBus(config.ARM_PORT, {"motor": Motor(old, "sts3215", MotorNormMode.DEGREES)})
+    bus._connect(handshake=False)
+    try:
+        bus.set_baudrate(bus.default_baudrate)
+        ids = set(bus.broadcast_ping() or {})
+        if old not in ids:
+            raise RuntimeError(f"no motor answers at id {old} (found {sorted(ids)})")
+        if new in ids:
+            raise RuntimeError(f"id {new} is already taken (found {sorted(ids)})")
+        bus._disable_torque(old, "sts3215")  # also unlocks the EEPROM, where the id is kept
+        bus._write(*get_address(bus.model_ctrl_table, "sts3215", "ID"), old, new)
+        time.sleep(0.1)
+        ids = set(bus.broadcast_ping() or {})
+        if new not in ids or old in ids:
+            raise RuntimeError(f"the id did not change as expected, found {sorted(ids)}")
+        print(f"id {old} is now {new}. Motors on the bus: {sorted(ids)}")
+    finally:
+        bus.port_handler.closePort()
+
+
 def watch(driver, viewer=False):
     # Torque off: print the joint angles and where the grip point is, optionally mirrored in MuJoCo (PC only)
     from chessbot.manipulation.kinematics import Arm
@@ -201,11 +290,20 @@ if __name__ == "__main__":
     import argparse
 
     parser = argparse.ArgumentParser(description="Test the arm")
-    parser.add_argument("command", choices=["status", "calibrate", "watch"])
+    parser.add_argument("command", choices=["scan", "set-id", "status", "calibrate", "watch"])
+    parser.add_argument("ids", nargs="*", type=int, help="set-id: the current id and the new one")
     parser.add_argument("--viewer", action="store_true", help="watch: mirror the arm in the MuJoCo viewer (PC only)")
     args = parser.parse_args()
     logging.basicConfig(level=config.LOG_LEVEL, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
+    if args.command == "scan":
+        scan()
+        raise SystemExit
+    if args.command == "set-id":
+        if len(args.ids) != 2:
+            parser.error("set-id takes the current id and the new one")
+        set_id(*args.ids)
+        raise SystemExit
     driver = ArmDriver()
     driver.connect(calibrated=args.command == "watch")
     try:
