@@ -166,12 +166,13 @@ class Vision:
         probs, detections = self.recognizer.inference(frames[-1])
         return Result(frame=frames[-1], detections=detections, probs=probs, settled=settled_for >= 0, settled_for=max(settled_for, 0))
 
-    def wait_for_my_color(self):
+    def wait_for_my_color(self, stop=lambda: False):
         """
-        Before a game, wait until the colors of the two sides can be read. Returns the human's color
+        Before a game, wait until the colors of the two sides can be read. Returns the human's color, None if
+        stop() is true
         """
         reported = False
-        while True:
+        while not stop():
             result = self.look()
             self.last = result
             if not result.settled:
@@ -186,6 +187,7 @@ class Vision:
             if result.settled_for > config.REPORT_SECONDS and not reported:
                 log.warning("Cannot tell the colors apart: set up the pieces for a new game, white on one side and black on the other")
                 reported = True
+        return None
 
     def start(self):
         self.early_move = None
@@ -223,13 +225,13 @@ class Vision:
             self.report(result)
         return None
 
-    def wait_for_robot_move(self):
+    def wait_for_robot_move(self, stop=lambda: False):
         """
-        Wait until the robot's last move shows on the board.
+        Wait until the robot's last move shows on the board, or stop() is true.
         If we already replied, our move is kept for the next wait_for_move()
         """
         self.reported = None
-        while True:
+        while not stop():
             result = self.step()
             if result.settled and not result.wrong:
                 self.early_move = result.move

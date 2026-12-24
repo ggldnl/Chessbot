@@ -3,22 +3,27 @@ Driver of the real arm, a thin layer over LeRobot's SO-101 follower.
 
 The calibration is LeRobot's, as in the SO-101 guide: hold the arm in the middle of its range, then move
 every joint through its whole range. Power the arm already in the middle pose: the motors count past a
-full turn once powered, and a joint that crossed the 0 of its encoder on the way cannot be calibrated. LeRobot reads the joints in degrees, 0 in the middle of the range
-swept by hand (for wrist_roll, which turns freely, the pose held at the start), and the gripper from 0 to
-100 across its range. The motors stop at the ends of the swept ranges, which can be wider than half a turn.
+full turn once powered, and a joint that crossed the 0 of its encoder on the way cannot be calibrated.
+LeRobot reads the joints in degrees, 0 in the middle of the range swept by hand (for wrist_roll, which turns
+freely, the pose held at the start), and the gripper from 0 to 100 across its range. The motors stop at the
+ends of the swept ranges, which can be wider than half a turn.
 
 Here the joints are given in radians as in the URDF, so that the angles of kinematics.py can be sent as
 they are: URDF angle = ARM_JOINT_OFFSETS + ARM_JOINT_SIGNS * LeRobot angle. The gripper stays in LeRobot's
 0-100.
 
+The driver can be used from several threads (the dashboard reads the arm while it moves): every access to
+the bus holds a lock. Calibration, moves and the live joint angles are on the dashboard's Arm tab (see
+control.py). The command line is only for setting up the motors:
+
 python -m chessbot.manipulation.arm scan  # only reads: which motors answer, at which ids and baud rate, what they hold
 python -m chessbot.manipulation.arm set-id 4 10  # change one motor's id, with the others connected
 python -m chessbot.manipulation.arm status  # supply voltage, temperatures and positions, no calibration needed
-python -m chessbot.manipulation.arm calibrate
-python -m chessbot.manipulation.arm watch --viewer  # torque off: move the arm by hand and see the angles
 """
 
+import functools
 import logging
+import threading
 import time
 
 import numpy as np
@@ -30,6 +35,22 @@ log = logging.getLogger(__name__)
 JOINTS = ["shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll"]  # the gripper apart
 GRIPPER = "gripper"
 TICKS_PER_DEGREE = 4095 / 360  # as LeRobot's degrees
+RATE = 50  # goals per second sent by travel
+ARRIVED = 3.0  # degrees from the goal at which a joint has arrived
+
+
+class Stopped(Exception):
+    # Raised by travel when it is stopped before the end
+    pass
+
+
+def locked(method):
+    # Run the method holding the bus lock
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        with self.lock:
+            return method(self, *args, **kwargs)
+    return wrapper
 
 
 class ArmDriver:
@@ -38,23 +59,21 @@ class ArmDriver:
         from lerobot.robots.so_follower import SO101Follower, SO101FollowerConfig
 
         robot_config = SO101FollowerConfig(port=config.ARM_PORT, id=config.ARM_ID, calibration_dir=config.ARM_CALIBRATION_DIR, use_degrees=True)
-        self.robot = SO101Follower(robot_config)
+        self.robot = SO101Follower(robot_config)  # loads the calibration file, if there is one
         self.bus = self.robot.bus
+        self.lock = threading.RLock()
+        self.calibrated = False  # the motors hold the calibration of the file: the joints can be read and moved
+        self.goal = None  # last angles sent (URDF radians, gripper 0-100), None while the torque is off
 
-    def connect(self, calibrated=True):
-        # Open the bus with the torque off. calibrated=False skips the calibration, only for status and calibrate
-        if not calibrated:
-            self.bus.connect()
-            self.bus.disable_torque()
-            return
-        if not self.robot.calibration:
-            raise RuntimeError(f"no calibration in {self.robot.calibration_fpath}: run python -m chessbot.manipulation.arm calibrate")
+    @locked
+    def connect(self):
+        # Open the bus with the torque off. If the arm is not calibrated only status and the calibration work
         self.bus.connect()
         self.bus.disable_torque()
-        if not self.robot.is_calibrated:
-            self.disconnect()
-            raise RuntimeError("the motors hold a different calibration than the file: calibrate again")
-        self.configure()
+        self.calibrated = bool(self.robot.calibration) and self.robot.is_calibrated
+        if self.calibrated:
+            self.configure()
+        return self.calibrated
 
     def configure(self):
         # As LeRobot's SO101Follower.configure, slower, and leaving the torque off: LeRobot turns it on,
@@ -73,48 +92,69 @@ class ArmDriver:
         self.bus.write("Protection_Current", GRIPPER, 250)
         self.bus.write("Overload_Torque", GRIPPER, 25)
 
+    @locked
     def disconnect(self):
         # Torque off and close the port: the arm falls if nothing holds it
         if self.bus.is_connected:
             self.bus.disconnect(disable_torque=True)
+        self.goal = None
 
-    def __enter__(self):
-        self.connect()
-        return self
+    # Calibration, in three steps: start, move the joints (reading read_raw), finish or cancel
 
-    def __exit__(self, *exc):
-        self.disconnect()
-
-    def calibrate(self):
-        # LeRobot's SO-101 calibration (SOFollower.calibrate), saved in ARM_CALIBRATION_DIR and written to the
-        # motors, with a check: once powered the motors count past a full turn, so a joint moved across the 0
-        # of its encoder since power-up reads outside 0-4095, and its homing offset cannot be stored
-        from lerobot.motors import MotorCalibration
+    @locked
+    def start_calibration(self):
+        # With the arm held in the middle of its range: the motors forget their calibration and that pose
+        # becomes the middle of every encoder (as LeRobot's SOFollower.calibrate)
         from lerobot.motors.feetech import OperatingMode
 
-        bus = self.bus
-        bus.disable_torque()
-        for name in bus.motors:
-            bus.write("Operating_Mode", name, OperatingMode.POSITION.value)
-        bus.reset_calibration()
-        input("Hold the arm in the middle of its range, wrist_roll at its URDF zero, and press ENTER...")
-        here = bus.sync_read("Present_Position", normalize=False)
-        crossed = {name: position for name, position in here.items() if not 0 <= position <= 4095}
+        self.bus.disable_torque()
+        self.goal = None
+        self.calibrated = False
+        for name in self.bus.motors:
+            self.bus.write("Operating_Mode", name, OperatingMode.POSITION.value)
+        self.bus.reset_calibration()
+
+        # Once powered the motors count past a full turn, so a joint moved across the 0 of its encoder since
+        # power-up reads outside 0-4095, and its homing offset cannot be stored
+        crossed = {name: position for name, position in self.read_raw().items() if not 0 <= position <= 4095}
         if crossed:
+            self.cancel_calibration()
             raise RuntimeError(f"positions outside 0-4095: {crossed}. These joints crossed the 0 of their encoder since the arm was powered: "
                                "power it off and on again while it is already in the middle pose, then calibrate without moving it first")
-        homings = bus.set_half_turn_homings()
-        print("Move every joint except wrist_roll through its whole range, up to the mechanical stops, one at a time: only its row must change. ENTER when done")
-        mins, maxes = bus.record_ranges_of_motion([name for name in bus.motors if name != "wrist_roll"])
-        mins["wrist_roll"], maxes["wrist_roll"] = 0, 4095  # it turns freely
-        self.robot.calibration = {
-            name: MotorCalibration(id=motor.id, drive_mode=0, homing_offset=homings[name], range_min=mins[name], range_max=maxes[name])
-            for name, motor in bus.motors.items()
-        }
-        bus.write_calibration(self.robot.calibration)
-        self.robot._save_calibration()
-        print(f"Calibration saved to {self.robot.calibration_fpath}")
+        self.homings = self.bus.set_half_turn_homings()
 
+    @locked
+    def read_raw(self):
+        # Encoder positions in ticks, also without a calibration
+        return self.bus.sync_read("Present_Position", normalize=False)
+
+    @locked
+    def finish_calibration(self, mins, maxes):
+        # Once every joint was moved through its whole range, from mins to maxes (ticks): save the calibration
+        # in ARM_CALIBRATION_DIR and write it to the motors
+        from lerobot.motors import MotorCalibration
+
+        mins, maxes = mins | {"wrist_roll": 0}, maxes | {"wrist_roll": 4095}  # it turns freely
+        self.robot.calibration = {
+            name: MotorCalibration(id=motor.id, drive_mode=0, homing_offset=self.homings[name], range_min=mins[name], range_max=maxes[name])
+            for name, motor in self.bus.motors.items()
+        }
+        self.bus.write_calibration(self.robot.calibration)
+        self.robot._save_calibration()
+        self.calibrated = True
+        self.configure()
+        log.info("Arm calibration saved to %s", self.robot.calibration_fpath)
+
+    @locked
+    def cancel_calibration(self):
+        # Give the motors back the calibration of the file, if there is one
+        if self.robot.calibration:
+            self.bus.write_calibration(self.robot.calibration)
+            self.calibrated = self.robot.is_calibrated
+            if self.calibrated:
+                self.configure()
+
+    @locked
     def status(self):
         # Per motor: supply voltage (V), temperature (°C), position (ticks)
         voltage = self.bus.sync_read("Present_Voltage", normalize=False)
@@ -144,47 +184,70 @@ class ArmDriver:
             ranges[name] = tuple(sorted([self.to_urdf(name, -half), self.to_urdf(name, half)]))
         return ranges
 
+    def gripper_travel(self):
+        # Angle the gripper turns through across its calibrated range, radians
+        c = self.robot.calibration[GRIPPER]
+        return np.radians((c.range_max - c.range_min) / TICKS_PER_DEGREE)
+
+    @locked
     def read(self):
         # Joint angles now, URDF radians, and the gripper 0-100
         now = self.bus.sync_read("Present_Position")
         return {name: self.to_urdf(name, now[name]) for name in JOINTS} | {GRIPPER: now[GRIPPER]}
 
+    @locked
     def torque(self, on):
         # Torque on holds the arm where it is, off lets it be moved by hand
         if on:
             self.check_voltage()
-            here = self.bus.sync_read("Present_Position", normalize=False)
-            self.bus.sync_write("Goal_Position", here, normalize=False)  # no jump when the torque comes on
+            self.hold()  # no jump when the torque comes on
             self.bus.enable_torque()
         else:
             self.bus.disable_torque()
+            self.goal = None
 
-    def move(self, angles, wait=True, tolerance=2.0, timeout=10):
-        # Send joint angles (URDF radians, some or all joints) and/or the gripper (0-100). The motors stop
-        # at the ends of the calibrated ranges. With wait, return once every joint is within tolerance
-        # degrees (gripper: points), or after timeout seconds
+    @locked
+    def move(self, angles):
+        # Send joint angles (URDF radians, some or all joints) and/or the gripper (0-100), without waiting.
+        # The motors stop at the ends of the calibrated ranges
         goal = {name: (value if name == GRIPPER else self.to_lerobot(name, value)) for name, value in angles.items()}
         self.robot.send_action({f"{name}.pos": value for name, value in goal.items()})
-        if not wait:
-            return
-        start = time.monotonic()
-        while time.monotonic() - start < timeout:
-            here = self.bus.sync_read("Present_Position", list(goal))
-            if all(abs(here[name] - value) <= tolerance for name, value in goal.items()):
+        self.goal = (self.goal or {}) | angles
+
+    @locked
+    def hold(self):
+        # Stop where the arm is now
+        here = self.bus.sync_read("Present_Position", normalize=False)
+        self.bus.sync_write("Goal_Position", here, normalize=False)
+        self.goal = self.read()
+
+    def travel(self, angles, speed=config.ARM_SPEED, stop=None):
+        # Move joints (not the gripper) along a straight line in joint space, all starting and stopping
+        # together, the one that turns the most at speed degrees per second, and wait for them to arrive.
+        # When the stop event is set the arm holds where it is and Stopped is raised. The bus is locked
+        # one goal at a time, so the arm can be read meanwhile.
+        # It starts from the last goal, not from where the arm is: under its weight the arm stays a little
+        # below the goal, and a goal set where it is would make it sag further
+        start = self.goal or self.read()
+        turn = max(abs(np.degrees(angles[name] - start[name])) for name in angles)
+        steps = max(1, int(turn / speed * RATE))
+        begin = time.monotonic()
+        for k in range(1, steps + 1):
+            if stop is not None and stop.is_set():
+                self.hold()
+                raise Stopped()
+            self.move({name: start[name] + (angles[name] - start[name]) * k / steps for name in angles})
+            time.sleep(max(0.0, begin + k / RATE - time.monotonic()))
+
+        # The weight of the arm can keep some joints short of the goal (sag): wait a little, then say so
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            here = self.read()
+            short = {name: round(float(np.degrees(here[name] - angle)), 1) for name, angle in angles.items() if abs(np.degrees(here[name] - angle)) > ARRIVED}
+            if not short:
                 return
             time.sleep(0.02)
-        log.warning("move not reached in %s s: %s", timeout, self.read())
-
-
-def board_square(point):
-    # Square under a point of the arm base frame, None if off the board (inverse of kinematics.square_point)
-    import chess
-    from chessbot.manipulation.kinematics import rotation
-
-    yaw = np.radians(config.ARM_YAW)
-    x, y = rotation([0, 0, 1], yaw)[:2, :2] @ point[:2] + config.ARM_POSITION
-    file, rank = int(np.floor(x / config.SQUARE_SIZE + 4)), int(np.floor(y / config.SQUARE_SIZE + 4))
-    return chess.square_name(chess.square(file, rank)) if 0 <= file < 8 and 0 <= rank < 8 else None
+        log.warning("Arm short of its goal, in degrees: %s", short)
 
 
 def scan():
@@ -247,76 +310,30 @@ def set_id(old, new):
         bus.port_handler.closePort()
 
 
-def watch(driver, viewer=False):
-    # Torque off: print the joint angles and where the grip point is, optionally mirrored in MuJoCo (PC only)
-    from chessbot.manipulation.kinematics import Arm
-
-    arm = Arm()
-    driver.torque(False)
-    sim = None
-    if viewer:
-        import mujoco
-        import mujoco.viewer
-
-        model = mujoco.MjModel.from_xml_path("hardware/arm/arm.xml")
-        data = mujoco.MjData(model)
-        sim = mujoco.viewer.launch_passive(model, data)
-        low, high = model.joint(GRIPPER).range
-        if config.ARM_JOINT_SIGNS[GRIPPER] < 0:
-            low, high = high, low
-    print("Torque off, move the arm by hand. Ctrl+C to stop")
-    try:
-        while sim is None or sim.is_running():
-            angles = driver.read()
-            grip = arm.grip_position(angles)
-            joints = " ".join(f"{name}={np.degrees(angles[name]):6.1f}" for name in JOINTS)
-            print(f"\r{joints} gripper={angles[GRIPPER]:5.1f}%  grip=({grip[0]:.3f}, {grip[1]:.3f}, {grip[2]:.3f}) m over {board_square(grip) or '-'}   ", end="", flush=True)
-            if sim is not None:
-                for name in JOINTS:
-                    data.qpos[model.joint(name).qposadr[0]] = angles[name]
-                data.qpos[model.joint(GRIPPER).qposadr[0]] = low + (high - low) * angles[GRIPPER] / 100  # across the model's range
-                mujoco.mj_forward(model, data)
-                sim.sync()
-            time.sleep(0.05)
-    except KeyboardInterrupt:
-        pass
-    finally:
-        print()
-        if sim is not None:
-            sim.close()
-
-
 if __name__ == "__main__":
     import argparse
 
-    parser = argparse.ArgumentParser(description="Test the arm")
-    parser.add_argument("command", choices=["scan", "set-id", "status", "calibrate", "watch"])
+    parser = argparse.ArgumentParser(description="Set up the motors of the arm (calibration and moves are on the dashboard)")
+    parser.add_argument("command", choices=["scan", "set-id", "status"])
     parser.add_argument("ids", nargs="*", type=int, help="set-id: the current id and the new one")
-    parser.add_argument("--viewer", action="store_true", help="watch: mirror the arm in the MuJoCo viewer (PC only)")
     args = parser.parse_args()
     logging.basicConfig(level=config.LOG_LEVEL, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
     if args.command == "scan":
         scan()
-        raise SystemExit
-    if args.command == "set-id":
+    elif args.command == "set-id":
         if len(args.ids) != 2:
             parser.error("set-id takes the current id and the new one")
         set_id(*args.ids)
-        raise SystemExit
-    driver = ArmDriver()
-    driver.connect(calibrated=args.command == "watch")
-    try:
-        if args.command == "status":
+    else:
+        driver = ArmDriver()
+        driver.connect()
+        try:
             for name, s in driver.status().items():
                 print(f"{name:<14} id {driver.bus.motors[name].id}  {s['voltage']:4.1f} V  {s['temperature']:3d} °C  position {s['position']}")
             limits = driver.bus.sync_read("Max_Voltage_Limit", normalize=False)
             print(f"Voltage limits set in the motors: {sorted({v / 10 for v in limits.values()})} V")
             driver.check_voltage()
             print("Supply voltage OK")
-        elif args.command == "calibrate":
-            driver.calibrate()
-        else:
-            watch(driver, args.viewer)
-    finally:
-        driver.disconnect()
+        finally:
+            driver.disconnect()

@@ -55,20 +55,20 @@
                             <geom name="gripper_motor" type="mesh" mesh="sts3215" />
                             <inertial mass="0.265828" pos="0.012293927 0.000562843 6.32e-07" fullinertia="3.60595e-05 5.78927e-05 6.80452e-05 -5.30454e-07 -1.9766e-09 3.42189e-09" />
                             <body name="moving_jaw" pos="-0.006840403 0.0006 -0.018793852" euler="0 0.34906585 -1.570796327">
-                              <joint name="gripper" type="hinge" axis="-1 0 0" pos="0.018649859 3.24e-07 0.020000118" range="-0.261799 0.349066" />
+                              <joint name="gripper" type="hinge" axis="-1 0 0" pos="0.018649859 3.24e-07 0.020000118" range="-0.785398 -0.349066" />
                               <geom name="moving_jaw" type="mesh" mesh="moving_jaw" />
                               <inertial mass="0.00644362" pos="0 0 0.007903463" fullinertia="6.0876e-07 2.24342e-06 2.03205e-06 0 0 0" />
-                              <body name="moving_finger" pos="-0.01 0.0096 0" euler="0 1.570796327 0">
+                              <body name="moving_finger" pos="0 -0.054335 0.02" euler="-1.570796327 0 1.570796327">
                                 <geom name="moving_finger" type="mesh" mesh="moving_finger" />
-                                <inertial mass="0.00653519" pos="0.001944203 -0.020844006 0.01" fullinertia="1.12114e-06 2.8213e-07 9.69057e-07 -1.56419e-07 0 0" />
+                                <inertial mass="0.0048469" pos="0.013455557 0 0.031169523" fullinertia="1.55534e-06 1.60239e-06 3.4663e-07 0 -4.8006e-07 0" />
                               </body>
                             </body>
                           </body>
-                          <body name="fixed_finger" pos="0.01545 0.009070557 0.000185325" euler="-1.570796327 0 0">
+                          <body name="fixed_finger" pos="0 0.019070557 0.092385325" euler="3.141592654 0 0">
                             <geom name="fixed_finger" type="mesh" mesh="fixed_finger" />
-                            <inertial mass="0.0122209" pos="0.002272815 -0.037668254 0.01" fullinertia="5.71021e-06 6.1825e-07 5.5152e-06 -6.01884e-07 0 0" />
+                            <inertial mass="0.00774715" pos="0.012536078 0 0.047066139" fullinertia="4.68467e-06 4.59149e-06 3.84595e-07 0 -6.97149e-07 0" />
                           </body>
-                          <site name="grip" pos="0 0.01925 0.07444" size="0.002" />
+                          <site name="grip" pos="0 0.01925 0.092385" euler="0 0 3.141592654" size="0.002" />
                         </body>
                       </body>
                     </body>

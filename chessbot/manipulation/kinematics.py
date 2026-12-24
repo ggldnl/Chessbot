@@ -8,7 +8,9 @@ The arm geometry is read from the URDF (config.ARM_MODEL).
 - wrist_roll turns the gripper around its axis
 
 The pan points the arm plane to the target. In the plane, the gripper pointing down fixes the wrist
-position, and upper arm and forearm reach it as a two-link arm (law of cosines).
+position, and upper arm and forearm reach it as a two-link arm (law of cosines). The roll then turns the
+fingers square to the board: they close along a side of the squares, plus a yaw if asked. The grip point is
+on the roll axis, so the roll does not move it.
 
 Metres and radians, points in the arm base frame (see hardware/arm).
 """
@@ -21,7 +23,7 @@ import numpy as np
 from chessbot import config
 
 PAN, LIFT, ELBOW, WRIST, ROLL = "shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll"
-GRIP = "grip"  # link where the piece is held
+GRIP = "grip"  # link on the roll axis, level with the fingertips, x from the fixed finger to the moving one
 
 
 def rotation(axis, angle):
@@ -134,8 +136,9 @@ class Arm:
         self.upper_arm_angle, self.forearm_angle, self.hand_angle = angle_of(upper_arm), angle_of(forearm), angle_of(hand)
         self.pointing_angle = angle_of(pointing)
 
-    def solve(self, point, roll=0.0):
-        # Joint angles to put the grip point on point with the gripper down, ValueError if out of limits
+    def solve(self, point, yaw=0.0):
+        # Joint angles to put the grip point on point with the gripper down and the fingers square to the
+        # board, then turned by yaw (radians, counterclockwise seen from above). ValueError if out of limits
         x, y, z = point[0] - self.pan_axis[0], point[1] - self.pan_axis[1], point[2]
 
         # Pan: the grip point is self.side to the left of the arm direction, turn so it lands on the target
@@ -165,24 +168,61 @@ class Arm:
             lift = upper_arm - self.upper_arm_angle
             elbow = forearm - self.forearm_angle - lift
             wrist_flex = turn - lift - elbow
-            angles = {PAN: pan * self.sign[PAN], LIFT: lift * self.sign[LIFT], ELBOW: elbow * self.sign[ELBOW], WRIST: wrist_flex * self.sign[WRIST], ROLL: roll}
+            angles = {PAN: pan * self.sign[PAN], LIFT: lift * self.sign[LIFT], ELBOW: elbow * self.sign[ELBOW], WRIST: wrist_flex * self.sign[WRIST]}
             angles = {name: fit(angle, self.limits[name]) for name, angle in angles.items()}
             if all(angle is not None for angle in angles.values()):
-                return angles
+                angles[ROLL] = self.square_roll(angles, yaw)
+                if angles[ROLL] is not None:
+                    return angles
         raise ValueError("needs joint angles beyond the limits")
+
+    def heading(self, angles):
+        # Direction the fingers close along, as an angle in the horizontal plane from the arm's x axis
+        x = forward(self.chain, angles)[self.tip][:3, 0]
+        return np.arctan2(x[1], x[0])
+
+    def square_roll(self, angles, yaw=0.0):
+        # Roll that makes the fingers close along a side of the squares, then turns them by yaw, the gripper
+        # pointing down. The squares have four sides: the smallest turn within the limits, None if none is
+        board = -np.radians(config.ARM_YAW)  # the board's x axis in the arm frame
+        start = self.heading(angles | {ROLL: 0.0})
+        sign = np.sign(wrap(self.heading(angles | {ROLL: 0.1}) - start))  # which way the roll turns the fingers
+        turns = sorted((wrap(board - start + k * np.pi / 2) for k in range(4)), key=abs)
+        for turn in turns:
+            roll = fit(sign * (turn + yaw), self.limits[ROLL])
+            if roll is not None:
+                return roll
+        return None
 
     def grip_position(self, angles):
         # Forward kinematics of the grip point
         return forward(self.chain, angles)[self.tip][:3, 3]
 
 
+def board_to_arm(point):
+    # Point of the board frame (see vision/board.py) in the arm base frame: the base stands on the board plane
+    x, y = rotation([0, 0, 1], -np.radians(config.ARM_YAW))[:2, :2] @ (np.asarray(point[:2]) - config.ARM_POSITION)
+    return np.array([x, y, point[2]])
+
+
+def arm_to_board(point):
+    # Inverse of board_to_arm
+    x, y = rotation([0, 0, 1], np.radians(config.ARM_YAW))[:2, :2] @ np.asarray(point[:2]) + config.ARM_POSITION
+    return np.array([x, y, point[2]])
+
+
 def square_point(square, height):
     # Point above the centre of a square ("e4"), in the arm base frame
     sq = chess.parse_square(square)
-    board = np.array([(chess.square_file(sq) - 3.5) * config.SQUARE_SIZE, (chess.square_rank(sq) - 3.5) * config.SQUARE_SIZE])
-    yaw = np.radians(config.ARM_YAW)
-    x, y = rotation([0, 0, 1], -yaw)[:2, :2] @ (board - config.ARM_POSITION)  # board frame to arm frame
-    return np.array([x, y, height])
+    board = [(chess.square_file(sq) - 3.5) * config.SQUARE_SIZE, (chess.square_rank(sq) - 3.5) * config.SQUARE_SIZE, height]
+    return board_to_arm(board)
+
+
+def board_square(point):
+    # Name of the square under a point of the arm base frame, None if off the board
+    x, y, _ = arm_to_board(point)
+    file, rank = int(np.floor(x / config.SQUARE_SIZE + 4)), int(np.floor(y / config.SQUARE_SIZE + 4))
+    return chess.square_name(chess.square(file, rank)) if 0 <= file < 8 and 0 <= rank < 8 else None
 
 
 if __name__ == "__main__":
@@ -191,7 +231,7 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser(description="Joint angles that reach squares with the gripper pointing down")
     parser.add_argument("squares", nargs="+")
-    parser.add_argument("--height", type=float, default=0.01, help="grip point above the playing surface, metres")
+    parser.add_argument("--height", type=float, default=0.01, help="fingertips above the playing surface, metres")
     args = parser.parse_args()
 
     arm = Arm()

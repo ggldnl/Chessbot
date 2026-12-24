@@ -146,7 +146,7 @@ class Mover:
             t = min((time.monotonic() - began) / seconds, 1)
             s = t ** 3 * (10 - 15 * t + 6 * t ** 2)
             self.goal = {name: start[name] + s * (target[name] - start[name]) for name in JOINTS}
-            self.driver.move({name: np.radians(angle) for name, angle in self.goal.items()}, wait=False)
+            self.driver.move({name: np.radians(angle) for name, angle in self.goal.items()})
             if t == 1:
                 self.path = None
         self.now = self.read()
@@ -501,7 +501,10 @@ def make_app(mover):
 if __name__ == "__main__":
     logging.basicConfig(level=config.LOG_LEVEL, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     logging.getLogger("werkzeug").setLevel(logging.WARNING)  # one line per request otherwise
-    with ArmDriver() as driver:
+    driver = ArmDriver()
+    try:
+        if not driver.connect():
+            raise SystemExit("The arm is not calibrated: calibrate it on the dashboard's Arm tab")
         mover = Mover(driver)
         threading.Thread(target=mover.run, daemon=True).start()
         print(f"Open http://localhost:{config.DASHBOARD_PORT}. Ctrl+C turns the torque off: hold the arm first")
@@ -509,3 +512,5 @@ if __name__ == "__main__":
             make_app(mover).run(host="0.0.0.0", port=config.DASHBOARD_PORT, threaded=True)
         finally:
             mover.lock.acquire()  # the thread leaves the bus alone from now on, so that it can be closed
+    finally:
+        driver.disconnect()
