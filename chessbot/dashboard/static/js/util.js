@@ -1,9 +1,9 @@
-// Helpers shared by the tabs
+// Small functions that all the tabs use
 
 export const $ = (id) => document.getElementById(id);
 
 export function toast(message) {
-  // A message at the bottom of the page for a few seconds
+  // Shows a message at the bottom of the page for a few seconds
   const div = document.createElement("div");
   div.className = "toast";
   div.textContent = message;
@@ -12,7 +12,7 @@ export function toast(message) {
 }
 
 export async function post(url, body = {}) {
-  // A button of a tab: returns the answer, or shows the error and returns null
+  // Use this for the buttons. Returns the answer, or shows the error and returns null
   const response = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -27,7 +27,7 @@ export async function post(url, body = {}) {
 }
 
 export function setPill(element, text, kind = "") {
-  // kind: "", "moving", "detected" or "wrong", for the color
+  // kind sets the color: "", "moving", "detected" or "wrong"
   element.textContent = text;
   element.className = `pill ${kind}`;
 }

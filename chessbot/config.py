@@ -1,7 +1,7 @@
 """
-All the settings of the project.
+All the settings of the project, in one place.
 
-Paths are relative to the repository root.
+Paths are relative to the root of the repository.
 """
 
 from pathlib import Path
@@ -20,16 +20,16 @@ COMPUTER_LEVEL = 3  # 1 (weakest) to 8 (strongest), only used against the comput
 # Cameras
 
 TOP_CAMERA_INDEX = 0  # /dev/videoN, the camera above the board
-TOP_CAMERA_ROTATION = 180  # degrees clockwise (0, 90, 180 or 270) that turn its image upright
+TOP_CAMERA_ROTATION = 180  # how much to turn its image to see it upright: 0, 90, 180 or 270 degrees clockwise
 
-WRIST_CAMERA_INDEX = 2  # the camera in the gripper, None while it is not connected
-WRIST_CAMERA_ROTATION = 180  # degrees clockwise (0, 90, 180 or 270) that turn its image upright
+WRIST_CAMERA_INDEX = 2  # the camera in the gripper, None if it's not connected
+WRIST_CAMERA_ROTATION = 180  # same as above
 
-CAMERA_WIDTH = 1280  # ignored if the camera does not support it
+CAMERA_WIDTH = 1280  # the camera ignores this if it doesn't support it
 CAMERA_HEIGHT = 720
 
-# Focal length of the top camera in pixels. None measures it in the calibration, which fails when the camera
-# looks at the board almost straight on. In that case, set it by hand
+# Focal length of the top camera, in pixels. Leave it to None to have the calibration measure it. That doesn't work
+# when the camera looks at the board almost straight on: in that case, set it by hand
 CAMERA_FOCAL_PX = None
 
 CALIBRATION_FILE = Path("chessbot/vision/calibration/data/calibration.json")
@@ -38,39 +38,43 @@ CALIBRATION_PREVIEW = Path("chessbot/vision/calibration/data/calibration_preview
 
 # Watching the board
 
-VISION_FPS = 5  # frames the vision looks at per second, at most: it is slower if the piece detector is
-SETTLE_SECONDS = 1.5  # nothing must move for this long before looking for a move
-REPORT_SECONDS = 5  # report a wrong board after it stays like that this long
+VISION_FPS = 5  # how many frames we look at per second, at most. A slow piece detector can make it fewer
+SETTLE_SECONDS = 1.5  # how long the board must stay still before we look for a move
+REPORT_SECONDS = 5  # how long the board can look wrong before we say so
 
-# Motion: something moves when the brightness of the board changes from the average of the still frames
-MOTION_SCALE = 0.5  # frames are shrunk by this first
-DENOISE_SECONDS = 2  # frames of this long are averaged while nothing moves, against the camera noise
-MOTION_LEVEL = 25  # brightness change (0-255) of a pixel that counts as moving
-MOTION_AREA = 0.1  # area of the board changed above which something is moving, in squares
+# Motion. We compare the brightness of each frame with the average of the still ones: if it changed, something moved
+MOTION_SCALE = 0.5  # shrink the frames by this much first
+DENOISE_SECONDS = 2  # how many seconds of still frames to average, to get rid of the camera noise
+MOTION_LEVEL = 25  # how much the brightness of a pixel (0-255) must change to count as moving
+MOTION_AREA = 0.1  # how much of the board must change before we say something is moving, in squares
 
 # Player color
 
-# Colors of the pieces, as HSV ranges in OpenCV units: hue 0-179, saturation and value 0-255. low and high
-# bound each channel. Hue is a circle cut at red, 179 is next to 0: with hue_wraps the hues outside low..high
-# are taken instead, for a color across the cut. The board must stay out of both: its squares have no color
-# (low saturation). The pieces can have any color: the rest of the code only knows them as white and black.
-# Tune them with notebooks/detection.ipynb
+# Colors of the pieces, as HSV ranges in OpenCV units (hue goes from 0 to 179, saturation and value from 0 to 255).
+# Hue is a circle that starts and ends at red, so 179 is right next to 0. If a color sits across that point, set
+# hue_wraps to take the hues outside low..high instead of those inside. The squares of the board must not fall in
+# either range, which is easy because they have almost no color (low saturation). Your pieces can be of any color,
+# the rest of the code just calls them white and black. Use notebooks/detection.ipynb to tune these
 PIECE_COLORS = {
     "white": {"low": (50, 40, 100), "high": (100, 255, 255), "hue_wraps": False},
     "black": {"low": (6, 80, 120), "high": (169, 255, 255), "hue_wraps": True},
 }
 
-# Minimum difference between the two halves of the board in the share of squares covered by white pieces
-# minus black ones (0-2), to tell which color is on the human's side. Each reading is logged at DEBUG level
+# How different the two halves of the board must look before we decide which color is on the human's side. For each
+# half we take how much of it is covered by white pieces minus how much is covered by black ones, so the difference
+# goes from 0 to 2. Set LOG_LEVEL to DEBUG to see the readings
 SIDES_THRESHOLD = 0.05
 
 # Board and pieces
 
-SQUARE_SIZE = 0.025  # square side on the real board, in metres
+SQUARE_SIZE = 0.025  # side of a square on the real board, in metres
 
-# Piece sizes in metres, measure them on your set. height: total height, radius: of the base, their widest
-# part, grasp: height where the gripper holds it, grip_radius: of the piece where the finger pads hold it, its
-# widest within ARM_PAD under and over the grasp height (the grip_radius values are estimates: measure them)
+# Sizes of the pieces in metres, measure them on your own set:
+# - height: total height
+# - radius: radius of the base, where the piece is widest
+# - grasp: how high the gripper holds it
+# - grip_radius: radius of the piece where the finger pads touch it. Take the widest point within ARM_PAD above and
+#   below the grasp height. The values here are only estimates, so measure them
 PIECES = {
     "pawn": {"height": 0.034, "radius": 0.010, "grasp": 0.019, "grip_radius": 0.007},
     "knight": {"height": 0.039, "radius": 0.011, "grasp": 0.020, "grip_radius": 0.008},
@@ -82,15 +86,16 @@ PIECES = {
 
 # Piece recognition (YOLO)
 
-YOLO_MODEL = Path("chessbot/vision/recognition/data/pieces_yolo_ncnn_model")  # the trained detector, exported to NCNN (fast on ARM CPUs)
-YOLO_BASE_MODEL = Path("chessbot/vision/recognition/data/yolo26n.pt")  # pretrained on COCO, downloaded the first time
-SHOTS_DIR = Path("chessbot/vision/recognition/data/shots")  # collected frames, with what is on the board in shots.json
-YOLO_DATASET_DIR = Path("chessbot/vision/recognition/data/dataset")  # the YOLO dataset, built from the shots
+YOLO_MODEL = Path("chessbot/vision/recognition/data/pieces_yolo_ncnn_model")  # the trained detector, exported to NCNN because it's fast on ARM CPUs
+YOLO_BASE_MODEL = Path("chessbot/vision/recognition/data/yolo26n.pt")  # where the training starts from (pretrained on COCO), downloaded the first time
+SHOTS_DIR = Path("chessbot/vision/recognition/data/shots")  # the collected frames, and shots.json that says what is on the board in each
+YOLO_DATASET_DIR = Path("chessbot/vision/recognition/data/dataset")  # the YOLO dataset, built from the shots at every training
 YOLO_RUNS_DIR = Path("chessbot/vision/recognition/data/runs")  # training runs
-YOLO_IMAGE_SIZE = 640  # side YOLO resizes the crop of the board to
-YOLO_CONFIDENCE = 0.25  # detections below are dropped
-BOX_MARGIN = 3  # pixels added around the boxes worked out from the geometry
-MIN_IOU = 0.3  # a detection is placed on the square whose expected box overlaps it at least this much
+YOLO_IMAGE_SIZE = 640  # YOLO resizes the crop of the board to this size
+YOLO_CONFIDENCE = 0.25  # ignore the detections YOLO is less sure of than this
+SURE_CONFIDENCE = 0.8  # below this, the dashboard shows the confidence of a piece instead of its symbol
+BOX_MARGIN = 3  # extra pixels around the boxes we compute from the geometry
+MIN_IOU = 0.3  # how much a detection must overlap the box we expect on a square to be placed there
 TRAIN_EPOCHS = 80
 TRAIN_BATCH = 8
 
@@ -145,8 +150,8 @@ ARM_YAW = -90
 # Dashboard
 
 DASHBOARD_PORT = 8000
-DASHBOARD_FEED_FPS = 10  # max rate of the camera feeds
-DASHBOARD_LOG_LINES = 500  # lines kept in the log panel
+DASHBOARD_FEED_FPS = 10  # the camera feeds are never faster than this
+DASHBOARD_LOG_LINES = 500  # how many lines the log panel keeps
 
 # Logging
 

@@ -1,8 +1,8 @@
 """
-Chess symbols on camera images, the same as on the dashboard's boards, filled white or black.
+Draws the chess symbols on the camera images, so they look the same as on the boards of the dashboard.
 
-OpenCV cannot draw them: they come from a font with Pillow. static/fonts/chess_symbols.ttf is DejaVu Sans cut
-down to the six symbols (DejaVu fonts license, in the file), so it is there also where no font is installed.
+OpenCV can't draw them, so we use Pillow and a font. The Pi may have no fonts installed, so we bring our own:
+static/fonts/chess_symbols.ttf is DejaVu Sans with only the six symbols left in it (the DejaVu license is in the file).
 """
 
 import functools
@@ -18,7 +18,7 @@ log = logging.getLogger(__name__)
 
 FONT = Path(__file__).parent / "static/fonts/chess_symbols.ttf"
 SYMBOLS = {chess.KING: "\u265a", chess.QUEEN: "\u265b", chess.ROOK: "\u265c", chess.BISHOP: "\u265d", chess.KNIGHT: "\u265e", chess.PAWN: "\u265f"}
-COLORS = {chess.WHITE: ((255, 255, 255), (17, 17, 17)), chess.BLACK: ((22, 27, 34), (200, 200, 200))}  # fill and outline, RGB
+COLORS = {chess.WHITE: ((255, 255, 255), (17, 17, 17)), chess.BLACK: ((22, 27, 34), (200, 200, 200))}  # inside and outline, in RGB
 
 
 @functools.cache
@@ -30,7 +30,8 @@ def has_font():
 
 @functools.lru_cache(maxsize=128)
 def symbol(piece, size):
-    # The symbol of a piece size pixels high, as (BGR image, alpha 0-1), drawn once
+    # Draw a symbol of the given size in pixels. Returns the image in BGR and its transparency, from 0 to 1. The results are
+    # cached, so we only draw each symbol once
     from PIL import Image, ImageDraw, ImageFont
 
     font = ImageFont.truetype(str(FONT), size)
@@ -43,14 +44,14 @@ def symbol(piece, size):
 
 
 def draw_piece(image, piece, centre, size):
-    # The symbol of a piece centred on centre (pixels), on image in place
+    # Draw a piece on the image itself, centred on a point in pixels
     if not has_font():
         draw_letter(image, piece, centre, size)
         return
     bgr, alpha = symbol(piece, size)
     h, w = alpha.shape[:2]
     x0, y0 = int(centre[0]) - w // 2, int(centre[1]) - h // 2
-    # The part of the symbol inside the image
+    # Near the edges, only draw the part of the symbol that fits in the image
     ix0, iy0, ix1, iy1 = max(x0, 0), max(y0, 0), min(x0 + w, image.shape[1]), min(y0 + h, image.shape[0])
     if ix0 >= ix1 or iy0 >= iy1:
         return

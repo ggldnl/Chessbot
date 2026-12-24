@@ -25,6 +25,7 @@
       <a href="#game">Game</a>
       <a href="#board">Board</a>
       <a href="#collect">Collect</a>
+      <a href="#recognition">Recognition</a>
       <a href="#arm">Arm</a>
     </nav>
     <div id="status" class="status"></div>
@@ -50,8 +51,8 @@
         <div class="feeds">
           <figure class="feed offline"><img data-feed="top" alt=""><figcaption>Top camera (robot's view)</figcaption></figure>
           <figure class="feed offline"><img data-feed="wrist" alt=""><figcaption>Wrist camera</figcaption></figure>
-          <figure class="feed offline"><img data-feed="detections" alt=""><figcaption>Pieces found by YOLO, in the crop it sees (magenta)</figcaption></figure>
-          <figure class="feed offline square"><img data-feed="top-down" alt=""><figcaption>Top-down view: piece recognized on each square, confidence when below 0.9, squares to check in red</figcaption></figure>
+          <figure class="feed offline"><img data-feed="recognition" alt=""><figcaption>Recognition module</figcaption></figure>
+          <figure class="feed offline"><img data-feed="top-down" alt=""><figcaption>Top-down view</figcaption></figure>
         </div>
       </section>
     </div>
@@ -89,7 +90,7 @@
           <div class="side">
             <figure>
               <div id="layout-board" class="board small"></div>
-              <figcaption>Layout to set up, from your side, white on your side</figcaption>
+              <figcaption>Layout to set up</figcaption>
             </figure>
             <div class="controls">
               <label>Pieces <input id="layout-pieces" type="number" min="0" max="32" value="12"></label>
@@ -98,6 +99,31 @@
               <button id="drop">Drop last</button>
             </div>
             <div id="collect-counts" class="counts"></div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Piece recognition -->
+    <div id="tab-recognition" class="tab" hidden>
+      <section class="card">
+        <h2>Recognition <span id="recognition-state" class="pill"></span></h2>
+        <div class="feed-body">
+          <figure class="feed offline fit"><img data-feed="recognition" alt=""><figcaption>Pieces found by YOLO on the top camera, in the part of the image it looks at (magenta)</figcaption></figure>
+          <div class="side">
+            <figure>
+              <div id="recognition-board" class="board small"></div>
+              <figcaption id="recognition-caption"></figcaption>
+            </figure>
+            <div class="training">
+              <h2>Training <span id="training-state" class="pill"></span></h2>
+              <div id="training-frames" class="hint"></div>
+              <progress id="training-progress" max="1" value="0" hidden></progress>
+              <div class="controls">
+                <button id="train" class="primary">Train</button>
+                <button id="train-stop">Stop</button>
+              </div>
+            </div>
           </div>
         </div>
       </section>

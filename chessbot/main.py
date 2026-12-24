@@ -1,15 +1,17 @@
 """
-Starts the robot: the dashboard, with everything ready on its tabs. Runs until Ctrl+C, also headless.
-Open http://<pi address>:8000 from the same network.
+Starts the robot. Everything is controlled from the dashboard, so this can also run headless: open
+http://<pi address>:8000 from the same network, and press Ctrl+C here to stop.
 
-- Game: plays Lichess games on the physical board. We play the color set up on our side of the board
-  - our turn: the camera waits for our move and sends it to Lichess
-  - opponent's turn: the move comes from Lichess and the robot plays it
-- Board: calibration of the top camera, and the colors of the pieces
-- Collect: frames to train the piece detector (see vision/recognition/)
-- Arm: the arm in 3D, mirroring the real one, its calibration and its moves
+The dashboard has these tabs:
+- Game: play a Lichess game on the physical board, with the color you set up on your side
+  - on our turn, the camera waits for our move and we send it to Lichess
+  - on the opponent's turn, Lichess gives us the move and the robot plays it
+- Board: calibrate the top camera and check the colors of the pieces
+- Collect: take the pictures the piece detector is trained on (see vision/recognition/)
+- Recognition: see which pieces the detector recognizes on the live camera, and train it
+- Arm: a 3D view that follows the real arm, plus its calibration and its moves
 
-Settings in config.py.
+All the settings are in config.py.
 
 Usage:
     python -m chessbot.main
@@ -27,12 +29,15 @@ from chessbot.dashboard.panels.arm import ArmPanel
 from chessbot.dashboard.panels.board import BoardPanel
 from chessbot.dashboard.panels.collect import CollectPanel
 from chessbot.dashboard.panels.game import GamePanel
+from chessbot.dashboard.panels.recognition import RecognitionPanel
 from chessbot.game.board import GameBoard
 from chessbot.game.lichess import Lichess
 from chessbot.manipulation.control import ArmControl
 from chessbot.manipulation.manipulator import Manipulator
 from chessbot.vision.camera import Camera
 from chessbot.vision.recognition.collect import Collector
+from chessbot.vision.recognition.live import LiveRecognition
+from chessbot.vision.recognition.trainer import Trainer
 from chessbot.vision.vision import Vision
 
 log = logging.getLogger(__name__)
@@ -41,7 +46,7 @@ LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
 
 
 class LogLines(logging.Handler):
-    # Keeps the latest log lines, each with an increasing id, for the dashboard
+    # Remembers the latest log lines so the dashboard can show them. Each one gets an increasing id
 
     def __init__(self, size=config.DASHBOARD_LOG_LINES):
         super().__init__()
@@ -55,7 +60,7 @@ class LogLines(logging.Handler):
         self.next_id += 1
 
     def after(self, line_id):
-        # Lines newer than line_id, all of them if the program restarted
+        # The lines newer than line_id. If the program restarted the ids start over, so we send everything
         with self.lock:
             if line_id >= self.next_id:
                 line_id = -1
@@ -64,12 +69,12 @@ class LogLines(logging.Handler):
 
 def setup_logging(level=config.LOG_LEVEL):
     """
-    Every module logs with logging.getLogger(__name__): the lines go to the terminal and are kept for the
-    dashboard by the handler returned
+    Set up the logs for the whole program. Modules just use logging.getLogger(__name__): their lines are printed
+    in the terminal, and the handler we return keeps them for the dashboard
     """
 
     logging.basicConfig(level=level, format=LOG_FORMAT, datefmt="%H:%M:%S")
-    logging.getLogger("werkzeug").setLevel(logging.ERROR)  # no log line per dashboard request
+    logging.getLogger("werkzeug").setLevel(logging.ERROR)  # or we would get a line for every dashboard request
     logging.getLogger("ultralytics").setLevel(logging.WARNING)
     lines = LogLines()
     logging.getLogger().addHandler(lines)
@@ -78,25 +83,32 @@ def setup_logging(level=config.LOG_LEVEL):
 
 class GameRunner:
     """
-    Plays one game at a time in a background thread, started and abandoned from the dashboard.
-    The game thread is the only one that changes the game board
+    Plays one game at a time in a background thread. The dashboard starts and abandons the games, but only the
+    game thread is allowed to change the game board
     """
 
-    def __init__(self, board, top_camera, wrist_camera):
+    def __init__(self, board, top_camera, wrist_camera, trainer):
         self.board = board
         self.top_camera = top_camera
+        self.trainer = trainer
         self.manipulator = Manipulator(board, wrist_camera)
-        self.lichess = None  # made at the first game, it checks the settings
-        self.vision = None  # made for each game, with the board calibration saved at that time
+        self.lichess = None  # created with the first game, since it complains if the settings are wrong
+        self.vision = None  # created again for each game, so it always uses the latest calibration
         self.thread = None
         self.stopping = threading.Event()
 
     def running(self):
         return self.thread is not None and self.thread.is_alive()
 
+    def human_side(self):
+        # The color the camera saw on the human's side in the last game, white if there wasn't one yet
+        return self.vision.human_side if self.vision is not None else chess.WHITE
+
     def start(self):
         if self.running():
             raise RuntimeError("A game is already running")
+        if self.trainer.running():
+            raise RuntimeError("The piece detector is training, which slows the vision down: wait for it or stop it")
         if self.top_camera is None:
             raise RuntimeError("No top camera: the game needs it")
         if self.lichess is None:
@@ -108,13 +120,13 @@ class GameRunner:
                 rated=config.GAME_RATED,
                 computer_level=config.COMPUTER_LEVEL,
             )
-        self.vision = Vision(self.board, self.top_camera)  # needs the board calibration and the piece detector
+        self.vision = Vision(self.board, self.top_camera)  # fails if the board is not calibrated or the detector is not trained
         self.stopping.clear()
         self.thread = threading.Thread(target=self.play, daemon=True)
         self.thread.start()
 
     def abandon(self):
-        # Stop the game, aborted or resigned on Lichess
+        # Stop the game. On Lichess it is aborted, or resigned if it's too late for that
         self.stopping.set()
         if self.lichess is not None:
             self.lichess.abandon()
@@ -126,7 +138,7 @@ class GameRunner:
             log.exception("The game stopped on an unexpected error")
 
     def play_game(self):
-        # One game, from looking for an opponent to the end
+        # Play a whole game, from setting up the pieces to the end
         board, lichess, vision = self.board, self.lichess, self.vision
         board.reset()
         log.info("Set up the pieces for a new game: the color on your side is the one you play")
@@ -143,7 +155,7 @@ class GameRunner:
         if not lichess.start_game(my_color):
             log.warning("Lichess refused the game: start a new one")
             return
-        if self.stopping.is_set():  # abandoned while looking for an opponent
+        if self.stopping.is_set():  # someone pressed Abandon while we were looking for an opponent
             lichess.abandon()
             return
         vision.start()
@@ -154,7 +166,7 @@ class GameRunner:
         while not stop():
 
             if board.turn == my_color:
-                # Our turn: wait for our move on the board and send it
+                # It's our turn, so wait for our move on the board and send it
                 log.info(f"Your turn ({color_name}): play your move on the board")
                 move = vision.wait_for_move(stop=stop)
                 if move is None:
@@ -164,7 +176,7 @@ class GameRunner:
                 board.push(move)
 
             else:
-                # Opponent's turn: get their move, the arm plays it, the camera checks it
+                # It's the opponent's turn: get their move, let the arm play it and check with the camera
                 log.info("Opponent's turn: waiting for their move on Lichess")
                 move = lichess.wait_for_opponent_move()
                 if move is None:
@@ -178,7 +190,7 @@ class GameRunner:
 
 
 def open_camera(index, rotation):
-    # None if there is no such camera, so that the rest still works
+    # If the camera isn't there we return None, so everything else can still work
     if index is None:
         return None
     try:
@@ -192,7 +204,8 @@ def main():
     log_lines = setup_logging()
     top_camera = open_camera(config.TOP_CAMERA_INDEX, config.TOP_CAMERA_ROTATION)
     wrist_camera = open_camera(config.WRIST_CAMERA_INDEX, config.WRIST_CAMERA_ROTATION)
-    game = GameRunner(GameBoard(), top_camera, wrist_camera)
+    trainer = Trainer()
+    game = GameRunner(GameBoard(), top_camera, wrist_camera, trainer)
     arm = ArmControl()
     try:
         arm.connect()
@@ -203,12 +216,14 @@ def main():
         GamePanel(game, top_camera, wrist_camera),
         BoardPanel(top_camera),
         CollectPanel(Collector(top_camera) if top_camera is not None else None, top_camera),
+        RecognitionPanel(game, LiveRecognition(top_camera), trainer),
         ArmPanel(arm, wrist_camera),
     ])
     try:
         dashboard.run()  # until Ctrl+C
     finally:
-        game.abandon()  # otherwise it is lost on time
+        game.abandon()  # or we would lose it on time
+        trainer.stop()
         arm.disconnect()
         for camera in (top_camera, wrist_camera):
             if camera is not None:

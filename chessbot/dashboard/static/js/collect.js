@@ -1,9 +1,9 @@
-// Collect tab: the random layout to set up, the capture of its frames, the pieces seen so far
+// The Collect tab, with the layout to set up, the button that takes the pictures and how many of each piece we have so far
 
 import { $, post, setPill } from "./util.js";
 import { PIECE_LETTERS, drawBoard, parseFen, pieceHtml } from "./chessboard.js";
 
-let lastLayout = null;  // layout drawn
+let lastLayout = null;  // the layout we are showing
 
 $("new-layout").onclick = () => post("/collect/layout", { pieces: Number($("layout-pieces").value) });
 $("capture").onclick = () => post("/collect/capture");
@@ -20,7 +20,7 @@ export function update(collect) {
     return;
   }
   if (collect.fen !== lastLayout) {
-    // Squares are named as in the calibration, white on the human's side
+    // The squares are named as in the calibration, with white on the human's side
     const pieces = parseFen(collect.fen);
     drawBoard($("layout-board"), "white", (square, div) => {
       if (pieces[square]) div.innerHTML += pieceHtml(pieces[square]);

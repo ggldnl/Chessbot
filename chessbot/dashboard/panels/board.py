@@ -1,10 +1,9 @@
 """
-Board tab: calibration of the top camera.
+The Board tab, where you calibrate the top camera.
 
-- grid: the live top camera with the lines between the squares of the saved calibration, to see that it
-  still fits
-- calibrate: on the empty board, a new calibration is made on the current frame and shown with its preview.
-  It is only used once saved: by the collection right away, by the game from the next one
+The live image shows the lines between the squares according to the saved calibration, so you can see if it's still good.
+To make a new one, clear the board and press Calibrate: we use the current frame and show a preview. Nothing changes until
+you save it. After that, the collection uses it right away and the game from the next one.
 """
 
 import time
@@ -23,7 +22,7 @@ class BoardPanel(Panel):
 
     def __init__(self, camera):
         self.camera = camera
-        self.pending = None  # calibration made but not saved yet: {"frame", "calibration", "report", "time"}
+        self.pending = None  # the new calibration until it's saved, as {"frame", "calibration", "report", "time"}
 
     def routes(self, blueprint):
         blueprint.post("/calibrate")(self.calibrate)
@@ -51,7 +50,7 @@ class BoardPanel(Panel):
         return jsonify(self.state())
 
     def preview(self):
-        # The new calibration's lines on its frame, next to its top-down view
+        # The preview of the new calibration (see calibrate.preview)
         if self.pending is None:
             abort(404)
         ok, jpeg = cv2.imencode(".jpg", calibrate.preview(self.pending["frame"], self.pending["calibration"]))

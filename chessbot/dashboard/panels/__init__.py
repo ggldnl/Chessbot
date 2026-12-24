@@ -1,10 +1,10 @@
 """
-The tabs of the dashboard, one module each (see dashboard.py).
+The tabs of the dashboard, each in its own module (see dashboard.py).
 """
 
 
 class Panel:
-    # A tab of the dashboard: the defaults show nothing
+    # Base class of the tabs. On its own it shows nothing
 
     name = None
 

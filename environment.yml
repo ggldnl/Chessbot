@@ -11,5 +11,6 @@ dependencies:
       - flask  # dashboard
       - ultralytics  # YOLO, the piece detector (vision)
       - ncnn  # runs the exported piece detector
+      - pnnx  # exports it to NCNN, at the end of a training
       - lerobot[feetech]==0.4.4  # dataset recording, policy training, STS3215 servos (manipulation), also brings opencv and torch (vision). Pinned: manipulation/arm.py uses its motor bus directly
       - playwright  # only for game/chesscom_follow.py

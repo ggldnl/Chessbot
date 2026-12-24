@@ -82,6 +82,7 @@ h2 {
 
 figure { margin: 0; }
 figcaption { margin-top: 6px; font-size: 12px; color: var(--muted); }
+figcaption a { color: inherit; }
 .board.small + figcaption { max-width: 220px; }
 
 .pill {
@@ -115,6 +116,8 @@ figcaption { margin-top: 6px; font-size: 12px; color: var(--muted); }
 .square { position: relative; display: grid; place-items: center; min-height: 0; overflow: hidden; }
 .square.light { background: var(--light-square); }
 .square.dark { background: var(--dark-square); }
+.square.wrong { box-shadow: inset 0 0 0 3px var(--bad); }
+.square .confidence { font-size: calc(var(--size) / 8 * 0.34); font-weight: 600; color: #161b22; }
 .square.last::before { content: ""; position: absolute; inset: 0; background: rgba(240, 180, 41, 0.45); }
 
 .piece {
@@ -173,7 +176,6 @@ figcaption { margin-top: 6px; font-size: 12px; color: var(--muted); }
   border-radius: 8px;
   background: var(--panel-2);
 }
-.feed.square img { aspect-ratio: 1; }
 .feed.offline img { visibility: hidden; }
 .feed.offline { position: relative; }
 .feed.offline::after {
@@ -190,8 +192,6 @@ figcaption { margin-top: 6px; font-size: 12px; color: var(--muted); }
   color: var(--muted);
   font-size: 13px;
 }
-
-.feed.square.offline::after { aspect-ratio: 1; }
 
 /* Collect */
 
@@ -242,6 +242,12 @@ button:disabled { opacity: 0.4; cursor: default; }
 .hint { margin: 6px 0; font-size: 12px; color: var(--muted); line-height: 1.5; }
 .report { margin: 10px 0; font-size: 13px; line-height: 1.6; font-variant-numeric: tabular-nums; }
 .preview { display: block; width: 100%; border-radius: 8px; background: var(--panel-2); }
+
+/* Recognition */
+
+.training h2 { margin-bottom: 6px; }
+.training a { color: var(--accent); }
+.training progress { display: block; width: 100%; max-width: var(--board); height: 8px; accent-color: var(--accent); }
 
 /* Arm */
 

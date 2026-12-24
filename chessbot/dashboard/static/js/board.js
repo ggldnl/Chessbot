@@ -1,4 +1,4 @@
-// Board tab: calibration of the top camera. A new calibration is shown with its preview, and used once saved
+// The Board tab, to calibrate the top camera. You see a preview of a new calibration, and it's only used once you save it
 
 import { $, post, setPill } from "./util.js";
 
@@ -17,7 +17,7 @@ export function update(board) {
 
   const pending = board.pending;
   $("board-pending").hidden = !pending;
-  // A new calibration takes the place of the live feed until it is saved or discarded
+  // Until you save or discard a new calibration, we show its preview instead of the live feed
   $("board-live").hidden = !!pending;
   $("board-new").hidden = !pending;
   $("board-view").classList.toggle("wide", !!pending);

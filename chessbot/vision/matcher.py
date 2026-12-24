@@ -1,10 +1,12 @@
 """
 Finds the legal move that explains what the camera sees.
 
-The recognizer gives the confidence of each label on each square. The candidates are the expected position
-(no new move) and the position after each legal move: the most likely label of every square must be the piece
-the candidate has there, or no move is confirmed. Then the squares that look wrong are reported, against the
-candidate that fits the reading best. Captures, castling, en passant and promotions need no special handling.
+The recognizer tells how likely each piece is on each square. We compare that with the position we expect (nobody has
+moved yet) and with the position after each legal move. To confirm one of them, the most likely piece must be the right one
+on every single square.
+
+If none of them fits, we take the one that comes closest and report the squares that differ. Captures, castling, en passant
+and promotions work without any special treatment, since they are legal moves like the others.
 """
 
 from dataclasses import dataclass, field
@@ -17,13 +19,13 @@ from chessbot.vision.board import LABELS, label_of
 
 @dataclass
 class Match:
-    move: chess.Move = None  # None if no move found
-    wrong: list = field(default_factory=list)  # squares that don't match the expected position
-    expected: chess.Board = None  # position the camera was compared with
+    move: chess.Move = None  # None if we found no move
+    wrong: list = field(default_factory=list)  # squares that don't look as they should
+    expected: chess.Board = None  # the position we compared the camera with
 
 
 def labels_of(position):
-    # Index in LABELS of the piece on each square, by python-chess square
+    # For each python-chess square, the index in LABELS of what is on it
     return np.array([LABELS.index(label_of(position.piece_at(sq))) for sq in chess.SQUARES])
 
 
@@ -34,8 +36,8 @@ def position_after(board, move):
 
 
 def match_move(board, probs):
-    # board: the expected position, a new move may have been played on top of it
-    # probs: (64, 13) confidence of each label, by game square
+    # board is the position we know about, and someone may have just played a move from there
+    # probs is a (64, 13) matrix with the confidence of each label on each square of the game
     seen = probs.argmax(axis=1)
     candidates = [(None, board)] + [(move, position_after(board, move)) for move in board.legal_moves]
     labels = [labels_of(position) for _, position in candidates]
@@ -43,7 +45,7 @@ def match_move(board, probs):
         if (expected == seen).all():
             return Match(move, [], position)
 
-    # No candidate fits: report against the one the reading likes best
+    # Nothing fits, so take the position that comes closest and report what differs from it
     log_probs = np.log(probs + 1e-9)
     scores = [log_probs[np.arange(64), expected].sum() for expected in labels]
     best = int(np.argmax(scores))

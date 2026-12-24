@@ -1,13 +1,14 @@
-// Entry point of the page: the tabs, the polling of /state, the camera feeds and the logs.
-// Each tab is a module with update(state of its panel, whole state), and optionally shown(visible)
+// The page starts here. This takes care of the tabs, the camera feeds and the logs, and keeps asking /state for news.
+// Each tab is a module with an update(state of its panel, whole state) function. It can also have shown(visible)
 
 import { $ } from "./util.js";
 import * as game from "./game.js";
 import * as board from "./board.js";
 import * as collect from "./collect.js";
+import * as recognition from "./recognition.js";
 import * as arm from "./arm.js";
 
-const TABS = { game, board, collect, arm };
+const TABS = { game, board, collect, recognition, arm };
 const MAX_LOG_LINES = 500;  // as DASHBOARD_LOG_LINES in config.py
 const POLL_MS = 300;
 
@@ -15,7 +16,7 @@ let lastLogId = -1;  // last log line received
 let feeds = [];  // names of the feeds the robot offers
 
 function currentTab() {
-  // From the address (#arm), so a reload stays on the same tab
+  // The tab is in the address (like #arm), so we stay on it when the page is reloaded
   const name = location.hash.slice(1);
   return name in TABS ? name : "game";
 }
@@ -31,7 +32,7 @@ function showTab() {
 }
 
 function drawFeeds() {
-  // Only the shown feeds stream: the robot encodes a feed for as long as it is open
+  // The robot keeps encoding a feed as long as it's open, so we only open those we can see
   const tab = $(`tab-${currentTab()}`);
   for (const img of document.querySelectorAll("img[data-feed]")) {
     const offered = feeds.includes(img.dataset.feed);

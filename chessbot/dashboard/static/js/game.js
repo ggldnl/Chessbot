@@ -1,4 +1,4 @@
-// Game tab: the board as python-chess sees it, from the human's side, with the clocks and the moves
+// The Game tab, with the board as python-chess knows it (seen from the human's side), the clocks and the moves
 
 import { $, post, setPill } from "./util.js";
 import { drawBoard, parseFen, pieceHtml } from "./chessboard.js";

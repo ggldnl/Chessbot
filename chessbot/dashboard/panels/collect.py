@@ -1,7 +1,7 @@
 """
-Collect tab: frames to train the piece detector (see vision/recognition/collect.py).
+The Collect tab, where you take the pictures to train the piece detector (see vision/recognition/collect.py).
 
-The layout to set up is drawn on the live top camera, with the box and the symbol of each piece.
+It shows the live top camera with the layout to set up drawn over it: a box and a symbol for each piece.
 """
 
 from flask import jsonify, request
@@ -15,7 +15,7 @@ class CollectPanel(Panel):
     name = "collect"
 
     def __init__(self, collector, camera):
-        self.collector = collector  # None without a top camera
+        self.collector = collector  # None if there is no top camera
         self.camera = camera
 
     def routes(self, blueprint):

@@ -1,17 +1,18 @@
 """
-Calibrates the top camera on the empty board (see calibration.py), from the dashboard's Board tab.
+Calibrates the top camera on the empty board. It's used by the Board tab of the dashboard (see calibration.py for what
+a calibration is).
 
-OpenCV finds the 7 x 7 corners where four squares meet, and cv2.calibrateCamera fits the camera to them: one
-view is enough for a reduced model, the focal length and one coefficient of radial distortion, with the
-optical centre in the middle of the image. The focal length can only be measured if the camera looks at the
-board at an angle: if it looks almost straight down, set CAMERA_FOCAL_PX in config.py.
+OpenCV finds the 7 x 7 corners where four squares meet, then cv2.calibrateCamera finds the camera that would see them
+there. We only have one picture, so we keep the model simple: we look for the focal length and one coefficient of radial
+distortion, and assume the optical centre is in the middle of the image. The focal length can only be measured if the
+camera sees the board at an angle. If yours looks almost straight down, set CAMERA_FOCAL_PX in config.py.
 
-The board is symmetric, so the squares are named as if white were on the human's side: rank 1 is the row at
-the top of the camera image, and a1 must be a dark square.
+The board looks the same from both sides, so we name the squares as if white were on the human's side: rank 1 is the row
+at the top of the image. a1 must be a dark square.
 
-Check the preview before saving: on the left the lines must lie on the lines between the squares, the outer
-ones included, on the right the top-down view must show the board straight, with the robot's side at the
-bottom and a1-h1 at the top. Calibrate again whenever the camera or the board move.
+Look at the preview before saving. On the left, the lines must fall on the lines between the squares, including the outer
+ones. On the right, the board must look straight from above, with the robot's side at the bottom and a1-h1 at the top.
+Whenever the camera or the board move, calibrate again.
 """
 
 import chess
@@ -24,7 +25,8 @@ from chessbot.vision.calibration.calibration import Calibration
 
 
 def find_corners(gray):
-    # The 7 x 7 inner corners, as a (7, 7, 2) array in pixels, None if not found. Tries both detectors at a few sizes
+    # Find the 7 x 7 inner corners, as a (7, 7, 2) array in pixels, or None if we can't. OpenCV has two detectors and each
+    # can miss the board at some sizes, so we try both at a few of them
     for scale in (1.0, 0.75, 0.5):
         small = cv2.resize(gray, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
         found, corners = cv2.findChessboardCornersSB(small, (7, 7))
@@ -39,8 +41,10 @@ def find_corners(gray):
 
 def orient(grid):
     """
-    The grid read as grid[rank, file]: the corner between files file, file + 1 and ranks rank, rank + 1.
-    Seen from above, a1 -> h1 -> h8 turns clockwise in the image (y down), and rank 1 is at the top
+    OpenCV can start counting the corners from any side. Here we turn the grid so that grid[rank, file] is the corner
+    between that rank and file and the next ones.
+    There are 8 ways to turn or mirror it. We drop the mirrored ones by checking which way a1 -> h1 -> h8 turns, and of
+    the others we keep the one with rank 1 at the top of the image
     """
 
     best = None
@@ -51,14 +55,15 @@ def orient(grid):
             along_files, along_ranks = g[0, 6] - g[0, 0], g[6, 6] - g[0, 6]
             if along_files[0] * along_ranks[1] - along_files[1] * along_ranks[0] >= 0:
                 continue
-            score = g[6, :, 1].mean() - g[0, :, 1].mean()  # rank 1 above rank 7 in the image
+            score = g[6, :, 1].mean() - g[0, :, 1].mean()  # highest when rank 1 is at the top
             if best is None or score > best[0]:
                 best = (score, g)
     return best[1]
 
 
 def calibrate(frame, focal=config.CAMERA_FOCAL_PX):
-    # Calibration and reprojection error in pixels, None if the board is not found. focal in pixels, None to measure it
+    # Returns the calibration and its reprojection error in pixels, or None for both if we can't find the board. If focal
+    # is None we measure it, otherwise we trust the value given, in pixels
     grid = find_corners(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY))
     if grid is None:
         return None, None
@@ -79,18 +84,18 @@ def calibrate(frame, focal=config.CAMERA_FOCAL_PX):
 
 
 def dark_is_darker(frame, calibration):
-    # a1 and the squares of its color must be darker than the others, or the board is turned by 90 degrees
+    # Check that a1 and the squares of its color are the dark ones. If not, the board is turned by 90 degrees
     gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
     centres = calibration.project([(*square_center(sq), 0) for sq in chess.SQUARES])
     level = [np.median(gray[int(y) - 3:int(y) + 4, int(x) - 3:int(x) + 4]) for x, y in centres]
-    is_dark = [(chess.square_file(sq) + chess.square_rank(sq)) % 2 == 0 for sq in chess.SQUARES]  # a1: 0 + 0
+    is_dark = [(chess.square_file(sq) + chess.square_rank(sq)) % 2 == 0 for sq in chess.SQUARES]  # a1 is 0 + 0, so even means dark
     dark = np.mean([v for v, d in zip(level, is_dark) if d])
     light = np.mean([v for v, d in zip(level, is_dark) if not d])
     return dark < light
 
 
 def draw_grid(frame, calibration):
-    # The lines between the squares, as curved as the lens makes them, and the names of the corner squares
+    # Draw the lines between the squares, bent by the lens like the real ones, and the names of the four corner squares
     view = frame.copy()
     half = 4 * config.SQUARE_SIZE
     t = np.linspace(-half, half, 60)
@@ -105,7 +110,7 @@ def draw_grid(frame, calibration):
 
 
 def preview(frame, calibration):
-    # The grid on the camera frame, next to the top-down view
+    # What we show before saving: the grid on the camera frame, next to the top-down view
     top_down = draw_squares(calibration.top_down(frame))
     height = frame.shape[0]
     top_down = cv2.resize(top_down, (height, height))
@@ -113,7 +118,7 @@ def preview(frame, calibration):
 
 
 def describe(calibration, error):
-    # The camera model in a few lines, to check it
+    # Describe the camera we found in a few lines, to see if it makes sense
     width, height = calibration.size
     fov_x = np.degrees(2 * np.arctan(width / 2 / calibration.focal))
     fov_y = np.degrees(2 * np.arctan(height / 2 / calibration.focal))
@@ -128,7 +133,8 @@ def describe(calibration, error):
 
 
 def check(frame):
-    # Calibration of a frame of the empty board and the lines describing it, RuntimeError if it cannot be made
+    # Calibrate on a frame of the empty board. Returns the calibration and a few lines that describe it, and raises a
+    # RuntimeError if something is wrong
     calibration, error = calibrate(frame)
     if calibration is None:
         raise RuntimeError("Board not found: is it empty and all in view?")
@@ -141,7 +147,7 @@ def check(frame):
 
 
 def save(frame, calibration):
-    # The calibration, with the frame it was made on and its preview next to it
+    # Save the calibration, along with the frame we made it on and the preview
     calibration.save()
     cv2.imwrite(str(config.CALIBRATION_FRAME), frame)
     cv2.imwrite(str(config.CALIBRATION_PREVIEW), preview(frame, calibration))

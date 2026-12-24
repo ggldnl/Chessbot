@@ -1,17 +1,17 @@
-// Chess boards drawn with HTML squares, for the game and the layouts to collect
+// Draws chess boards in HTML. We use them for the game, the layouts to collect and the recognized pieces
 
 const FILES = "abcdefgh";
 const GLYPHS = { k: "♚", q: "♛", r: "♜", b: "♝", n: "♞", p: "♟" };
 export const PIECE_LETTERS = { pawn: "p", knight: "n", bishop: "b", rook: "r", queen: "q", king: "k" };
 
 export function pieceHtml(letter) {
-  // FEN letter, uppercase for white
+  // Takes a FEN letter, uppercase for white
   const color = letter === letter.toUpperCase() ? "white" : "black";
   return `<span class="piece ${color}">${GLYPHS[letter.toLowerCase()]}︎</span>`;
 }
 
 export function parseFen(fen) {
-  // {square name: FEN letter}
+  // Turns a FEN into {square name: FEN letter}
   const pieces = {};
   fen.split(" ")[0].split("/").forEach((row, i) => {
     let file = 0;
@@ -28,7 +28,7 @@ export function parseFen(fen) {
 }
 
 export function drawBoard(element, orientation, fill, coordinates = false) {
-  // Draws the squares from orientation's side, fill(square, div) adds the content
+  // Draws the board as seen by the color in orientation. fill(square, div) puts something on each square
   const ranks = orientation === "white" ? [8, 7, 6, 5, 4, 3, 2, 1] : [1, 2, 3, 4, 5, 6, 7, 8];
   const files = orientation === "white" ? FILES.split("") : FILES.split("").reverse();
   element.innerHTML = "";

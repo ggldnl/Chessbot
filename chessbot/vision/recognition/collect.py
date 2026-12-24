@@ -1,17 +1,17 @@
 """
-Collects frames to train the piece detector, driven from the dashboard.
+Collects the pictures the piece detector is trained on, from the dashboard.
 
-YOLO learns from images with a box drawn around every piece. The boxes come from the geometry instead of being
-drawn by hand: with the calibration, a piece of known size standing on a known square can be projected into the
-image (see Calibration.piece_box). So the collector picks a random layout of pieces, the dashboard draws their
-boxes on the camera image, you set the pieces up where the boxes are and capture a few frames of it.
+YOLO learns from pictures with a box drawn around every piece. Drawing the boxes by hand would take forever, but we don't
+have to: we know how big the pieces are, and the calibration tells where a piece on a given square ends up in the image
+(see Calibration.piece_box). So we choose a random layout, the dashboard draws its boxes on the camera image, you put each
+piece in its box, and we take a few pictures. Then a new layout comes up.
 
-YOLO needs to see each piece on many squares, or it learns where the pieces stand instead of what they look like:
-aim for some hundred layouts, with a few of one piece only and of the empty board. Between the frames of a
-layout, change what you can: the light, the way pieces are turned, a hand moving away.
+YOLO has to see each piece on many different squares, or it will learn where the pieces are instead of what they look like.
+Try to collect a few hundred layouts, some with only one kind of piece and some with an empty board. While the pictures of a
+layout are being taken, change what you can: the light, how the pieces are turned, a hand moving away.
 
-Shots are saved in SHOTS_DIR, each with what is on the board and the calibration it was taken with in shots.json,
-so the camera can be calibrated again between sessions. The collector always uses the calibration saved last.
+The pictures go in SHOTS_DIR. For each of them, shots.json says what is on the board and which calibration we had at that
+moment, so you can calibrate the camera again between sessions.
 """
 
 import json
@@ -32,16 +32,18 @@ log = logging.getLogger(__name__)
 
 FULL_SET = "KQRRBBNNPPPPPPPPkqrrbbnnpppppppp"
 FRAMES_PER_LAYOUT = 3
-FRAME_INTERVAL = 2.0  # seconds between the frames of a layout
+FRAME_INTERVAL = 2.0  # seconds between one frame and the next
 BOX_COLOR = (0, 255, 255)
 CROP_COLOR = (255, 0, 255)
+
 
 def shots_file(shots_dir=config.SHOTS_DIR):
     return shots_dir / "shots.json"
 
 
 def load_shots(shots_dir=config.SHOTS_DIR):
-    # [{"image": file name, "fen": pieces on the board, "layout": number, "camera": calibration}]
+    # All the shots so far, as a list of {"image": file name, "fen": what is on the board, "layout": number of the capture,
+    # "camera": calibration}
     path = shots_file(shots_dir)
     return json.loads(path.read_text()) if path.exists() else []
 
@@ -51,7 +53,7 @@ def save_shots(shots, shots_dir=config.SHOTS_DIR):
 
 
 def draw_letter(image, piece, centre, size):
-    # The letter of a piece (uppercase for white) centred on centre, in pixels, on image in place
+    # Write the letter of a piece (uppercase for white) on the image itself, centred on a point in pixels
     ink = (255, 255, 255) if piece.color == chess.WHITE else (0, 0, 0)
     corner = (int(centre[0]) - size // 3, int(centre[1]) + size // 3)
     cv2.putText(image, piece.symbol(), corner, cv2.FONT_HERSHEY_SIMPLEX, size / 30, (0, 0, 255), 5)
@@ -59,7 +61,7 @@ def draw_letter(image, piece, centre, size):
 
 
 def random_layout(pieces):
-    # Board with pieces random pieces of a full set on random squares, squares named as in the calibration
+    # Take some random pieces of a full set and put them on random squares, named as in the calibration
     board = chess.Board(None)
     for symbol, square in zip(random.sample(FULL_SET, pieces), random.sample(chess.SQUARES, pieces)):
         board.set_piece_at(square, chess.Piece.from_symbol(symbol))
@@ -72,9 +74,9 @@ class Collector:
         self.camera = camera
         self.shots_dir = shots_dir
         self.shots_dir.mkdir(parents=True, exist_ok=True)
-        self.layout = random_layout(12)  # the one to set up
-        self.captured = None  # number of the last layout captured, to drop it
-        self.busy = False  # capturing
+        self.layout = random_layout(12)  # the layout to set up now
+        self.captured = None  # number of the last capture, in case we want to drop it
+        self.busy = False  # True while we take the pictures
         self.lock = threading.Lock()
 
     def new_layout(self, pieces):
@@ -83,7 +85,7 @@ class Collector:
         self.layout = random_layout(pieces)
 
     def capture(self):
-        # Takes FRAMES_PER_LAYOUT frames of the layout in a background thread, False if already capturing
+        # Start taking pictures of the layout in the background. Returns False if we are already doing it
         if Calibration.current() is None:
             raise RuntimeError("No board calibration: calibrate the board first")
         with self.lock:
@@ -112,18 +114,24 @@ class Collector:
                     shots.append({"image": name, "fen": layout.board_fen(), "layout": number, "camera": calibration.to_json()})
                 save_shots(shots, self.shots_dir)
                 self.captured = number
+                # Move on to a new layout, or the next capture would save the same position again. If someone
+                # already asked for another one during the capture, keep theirs
+                if self.layout.board_fen() == layout.board_fen():
+                    self.layout = random_layout(len(layout.piece_map()))
             log.info("Layout %d captured, %d frames in all", number, len(shots))
         finally:
             self.busy = False
 
     def drop(self):
-        # Forgets the last layout captured, for one set up wrong
+        # Forget the last capture, for when a piece was in the wrong place
         with self.lock:
             if self.captured is None:
                 return
             shots = load_shots(self.shots_dir)
             for shot in shots:
                 if shot["layout"] == self.captured:
+                    self.layout = chess.Board(None)  # show it again, so it can be set up right this time
+                    self.layout.set_board_fen(shot["fen"])
                     (self.shots_dir / shot["image"]).unlink(missing_ok=True)
             save_shots([shot for shot in shots if shot["layout"] != self.captured], self.shots_dir)
             log.info("Layout %d dropped", self.captured)
@@ -139,14 +147,14 @@ class Collector:
             "fen": self.layout.board_fen(),
             "busy": self.busy,
             "captured": self.captured,
-            "layouts": len({shot["layout"] for shot in shots}),
+            "layouts": len({shot["fen"] for shot in shots}),  # the same position captured twice counts once
             "frames": len(shots),
-            "counts": counts,  # pieces seen in all the frames, by label
+            "counts": counts,  # how many times each piece appears in the frames
         }
 
     def draw(self, frame, draw_piece=draw_letter):
-        # The boxes of the layout's pieces on a copy of a camera frame, and the crop YOLO will see. Each piece
-        # is drawn on its square by draw_piece(image, piece, centre in pixels, size in pixels)
+        # Draw the boxes of the pieces to set up on a copy of a camera frame, along with the part of the image YOLO
+        # will see. To draw the pieces we call draw_piece(image, piece, centre in pixels, size in pixels)
         calibration = Calibration.current()
         if calibration is None:
             return frame
@@ -157,5 +165,5 @@ class Collector:
             bx0, by0, bx1, by1 = (int(v) for v in calibration.piece_box(square, piece.piece_type))
             cv2.rectangle(out, (bx0, by0), (bx1, by1), BOX_COLOR, 1)
             centre = calibration.project([(*square_center(square), 0)])[0]
-            draw_piece(out, piece, centre, int(np.clip(0.8 * (bx1 - bx0), 16, 64)))  # about as wide as the box
+            draw_piece(out, piece, centre, int(np.clip(0.8 * (bx1 - bx0), 16, 64)))  # more or less as wide as the box
         return out

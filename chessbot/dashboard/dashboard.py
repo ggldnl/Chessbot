@@ -1,14 +1,14 @@
 """
-Web dashboard: one tab per panel, the logs under them. Open http://<pi address>:8000 from the same network.
+The web dashboard, with one tab per panel and the logs below. Open http://<pi address>:8000 from the same network.
 
-Each panel (see panels/) is a thin layer over a block of the robot, and gives:
-- name: its tab, and the prefix of its routes (/arm/...)
-- state(): what its tab shows, polled by the page on /state
+The panels (see panels/) don't do much themselves, they just connect a part of the robot to the page. Each one has:
+- name: the name of its tab, which is also how its routes start (/arm/...)
+- state(): what the tab shows. The page asks for it on /state, again and again
 - feeds(): its camera streams, served as MJPEG on /feed/<name>
-- routes(blueprint): its buttons
+- routes(blueprint): what its buttons do
 
-A button that cannot be done now raises an error: it is logged and shown on the page.
-Images are shown as they come, from the robot's side, never rotated.
+If a button can't do its job right now it raises an error, which we log and show on the page.
+The images are shown as they come from the camera, so from the robot's side. We never rotate them.
 """
 
 import logging
@@ -27,7 +27,7 @@ log = logging.getLogger(__name__)
 class Dashboard:
 
     def __init__(self, logs, panels, port=config.DASHBOARD_PORT):
-        # logs: the handler keeping the log lines (see main.py)
+        # logs is the handler that remembers the log lines (see main.py)
         self.logs = logs
         self.panels = panels
         self.port = port
@@ -43,26 +43,26 @@ class Dashboard:
             self.app.register_blueprint(blueprint)
 
     def run(self):
-        # Serves until Ctrl+C
+        # Runs until Ctrl+C
         log.info("Dashboard on http://localhost:%d, from other devices http://%s.local:%d", self.port, socket.gethostname(), self.port)
         self.app.run(host="0.0.0.0", port=self.port, threaded=True)
 
     def error(self, error):
-        # Errors of the routes, as {"error": message} for the page
+        # When a route fails, send the page {"error": message}
         if isinstance(error, HTTPException):
             return error
         if isinstance(error, (RuntimeError, ValueError, OSError)):
-            log.warning("%s", error)  # a button that cannot be done now
+            log.warning("%s", error)  # not a bug, just a button that can't do its job right now
         else:
             log.exception("Dashboard error on %s", request.path)
         return jsonify({"error": str(error)}), 400
 
     def feeds(self):
-        # {name: (source of the frames, transform into the image to show or None)}
+        # All the streams, as {name: (function that gives a frame, function that turns it into the image to show, or None)}
         return {name: feed for panel in self.panels for name, feed in panel.feeds().items()}
 
     def panel_state(self, panel):
-        # A panel that cannot tell its state does not stop the others
+        # If a panel fails, the others should still work
         try:
             return panel.state()
         except Exception as error:
@@ -79,7 +79,7 @@ class Dashboard:
         })
 
     def feed(self, name):
-        # MJPEG stream, encoded only while someone is watching: the page closes the streams of hidden tabs
+        # An MJPEG stream. The page closes the streams of the tabs you can't see, so we only encode what someone is watching
         feeds = self.feeds()
         if name not in feeds:
             abort(404)
@@ -89,7 +89,7 @@ class Dashboard:
             last = None
             while True:
                 frame = source()
-                if frame is not None and frame is not last:  # skip frames already sent
+                if frame is not None and frame is not last:  # don't send the same frame twice
                     last = frame
                     image = transform(frame) if transform else frame
                     ok, jpeg = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 80])
