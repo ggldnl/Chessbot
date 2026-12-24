@@ -1,8 +1,15 @@
+"""
+Display live camera footage.
+
+python -m chessbot.test.camera --camera 2  # q to quit
+"""
+
 
 import cv2
 import argparse
 
 def main():
+    
     parser = argparse.ArgumentParser(description="Display live camera footage")
     parser.add_argument(
         "--camera",
