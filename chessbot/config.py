@@ -72,9 +72,9 @@ SQUARE_SIZE = 0.025  # side of a square on the real board, in metres
 # Sizes of the pieces in metres, measure them on your own set:
 # - height: total height
 # - radius: radius of the base, where the piece is widest
-# - grasp: how high the gripper holds it
-# - grip_radius: radius of the piece where the finger pads touch it. Take the widest point within ARM_PAD above and
-#   below the grasp height. The values here are only estimates, so measure them
+# - grasp: how high the fingertips close around it. They have a lip that goes under the head of the piece
+# - grip_radius: radius of the piece at its widest from the grasp height up. The fingers open a little more than this to
+#   go down around it, 12 mm at most. The values here are only estimates, so measure them
 PIECES = {
     "pawn": {"height": 0.034, "radius": 0.010, "grasp": 0.019, "grip_radius": 0.007},
     "knight": {"height": 0.039, "radius": 0.011, "grasp": 0.020, "grip_radius": 0.008},
@@ -101,51 +101,28 @@ TRAIN_BATCH = 8
 
 # Manipulation
 
-ARM_MODEL = Path("hardware/arm/arm.urdf")  # arm geometry for the inverse kinematics
+ARM_MODEL = Path("hardware/arm/arm.xml")  # geometry and joint limits
 
-# Servo bus of the arm (find it with lerobot-find-port). The LeRobot calibration is saved as <ARM_ID>.json in ARM_CALIBRATION_DIR
-ARM_PORT = "/dev/ttyACM0"
-ARM_ID = "chessbot"
-ARM_CALIBRATION_DIR = Path("chessbot/manipulation/data")
+# Where the shoulder axis is on the board, as (x, y) in metres: origin at the board centre, x from file a to h, y from rank 1 to 8
+ARM_POSITION = (-0.0699, 0.1239)
 
-# From LeRobot's joint angles to the URDF's: URDF angle = offset + sign * LeRobot angle, in degrees.
-# LeRobot's 0 is the middle of the range swept by hand in the calibration, so the offset is the middle of
-# the mechanical range in the URDF, measured on the CAD. wrist_roll turns freely: its 0 is the pose held at
-# the start of the calibration. Sign: +1 if the motor turns as the URDF joint.
+ARM_PORT = "/dev/ttyACM0"  # servo bus, find it with lerobot-find-port
+ARM_CALIBRATION_FILE = Path("chessbot/manipulation/data/arm.json")
+ARM_MAX_VOLTAGE = 8.4  # the motors are the 7.4 V version of the STS3215, the arm refuses to move above this
+
+# How far the lift moves in a turn of its motor, in metres: the lead of the screw. Measure it: mark the screw, turn it by a full turn
+ARM_LIFT_LEAD = 0.008
+
+# +1 if the joint of the model grows with the ticks of its motor, -1 if not. These come from how the motors are mounted.
 # Check them on the dashboard's Arm tab: with the torque off, the 3D arm must follow the real one moved by hand
-ARM_JOINT_OFFSETS = {
-    "shoulder_pan": 0.0,
-    "shoulder_lift": -90.2,
-    "elbow_flex": 96.8,
-    "wrist_flex": 0.0,
-    "wrist_roll": 0.0,
-}
-ARM_JOINT_SIGNS = {
-    "shoulder_pan": -1,
-    "shoulder_lift": -1,
-    "elbow_flex": -1,
-    "wrist_flex": -1,
-    "wrist_roll": 1,
-    "gripper": -1,  # +1 if LeRobot's 100 is the upper end of the URDF range (closed)
-}
+ARM_SIGNS = {"lift": 1, "shoulder": -1, "elbow": 1, "wrist": 1, "gripper": -1}
 
-ARM_SPEED = 60  # max joint speed in degrees per second
-ARM_CLEARANCE = 0.10  # height of the fingertips above the board when moving between squares, metres
-ARM_PAD = 0.005  # middle of the finger pads above the fingertips: a piece is held there, at its grasp height
+ARM_SPEED = 60  # degrees per second, at most
+ARM_LIFT_SPEED = 0.005  # metres per second, at most. The motors do about 0.7 turns per second
+ARM_STIFFNESS = 16  # position gain of the motors (32 from the factory). Raise it if the arm stops short of its goals, lower it if it shakes
 
-# Where the fingertips really had to be commanded to touch the centre of a square, saved from the dashboard
-# (Compensation, on the Arm tab): to learn how much the arm sags
-ARM_CORRECTIONS_FILE = Path("chessbot/manipulation/data/corrections.json")
-ARM_ACCELERATION = 20  # motor acceleration register, 1 (gentle) to 254 (fastest)
-
-# The motors are 7.4 V STS3215: torque is refused above this supply voltage, read by the motors
-ARM_MAX_VOLTAGE = 8.4
-
-# Arm base in the board frame: origin at the board centre, x from file a to h, y from rank 1 to 8.
-# ARM_POSITION is the pan axis (x, y) in metres, ARM_YAW where the arm points with pan at 0, in degrees
-# from the x axis (-90: towards rank 1)
-ARM_POSITION = (-0.090, 0.17655)
-ARM_YAW = -90
+# Where the arm waits, in degrees: folded beside the board, on the side of file a, so that the top camera sees the pieces
+ARM_REST = {"shoulder": -85, "elbow": 90, "wrist": 0}
 
 # Dashboard
 

@@ -1,339 +1,273 @@
 """
-Driver of the real arm, a thin layer over LeRobot's SO-101 follower.
+Driver of the arm: five STS3215 servos on LeRobot's Feetech bus.
 
-The calibration is LeRobot's, as in the SO-101 guide: hold the arm in the middle of its range, then move
-every joint through its whole range. Power the arm already in the middle pose: the motors count past a
-full turn once powered, and a joint that crossed the 0 of its encoder on the way cannot be calibrated.
-LeRobot reads the joints in degrees, 0 in the middle of the range swept by hand (for wrist_roll, which turns
-freely, the pose held at the start), and the gripper from 0 to 100 across its range. The motors stop at the
-ends of the swept ranges, which can be wider than half a turn.
+Joints are in the units of the model (see kinematics.py): metres for the lift, radians for the others.
 
-Here the joints are given in radians as in the URDF, so that the angles of kinematics.py can be sent as
-they are: URDF angle = ARM_JOINT_OFFSETS + ARM_JOINT_SIGNS * LeRobot angle. The gripper stays in LeRobot's
-0-100.
+The motors only know their angle within a turn when they are powered on, so each joint needs a reference:
+- shoulder, elbow, wrist and gripper turn less than a full turn. They are calibrated once, moving them by hand from
+  stop to stop: the middle of that range is the middle of the range in the model
+- the lift makes several turns, and has to find its place every time. home() raises it slowly until it stalls against
+  the cap at the top, away from the board and the pieces
 
-The driver can be used from several threads (the dashboard reads the arm while it moves): every access to
-the bus holds a lock. Calibration, moves and the live joint angles are on the dashboard's Arm tab (see
-control.py). The command line is only for setting up the motors:
+All the moves go through travel(): the joints start and stop together, along a smooth profile sent to the motors as a
+stream of goals. Several threads can use the driver, since the dashboard reads the arm while it moves.
 
-python -m chessbot.manipulation.arm scan  # only reads: which motors answer, at which ids and baud rate, what they hold
-python -m chessbot.manipulation.arm set-id 4 10  # change one motor's id, with the others connected
-python -m chessbot.manipulation.arm status  # supply voltage, temperatures and positions, no calibration needed
+python -m chessbot.manipulation.arm setup  # give the motors their ids, connecting one at a time
+python -m chessbot.manipulation.arm status  # supply voltage, temperatures and positions
 """
 
-import functools
+import json
 import logging
 import threading
 import time
+from dataclasses import asdict
 
 import numpy as np
+from lerobot.motors import Motor, MotorCalibration, MotorNormMode
+from lerobot.motors.feetech import FeetechMotorsBus, OperatingMode
 
 from chessbot import config
+from chessbot.manipulation.kinematics import GRIPPER, JOINTS, LIFT, LIMITS
 
 log = logging.getLogger(__name__)
 
-JOINTS = ["shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll"]  # the gripper apart
-GRIPPER = "gripper"
-TICKS_PER_DEGREE = 4095 / 360  # as LeRobot's degrees
-RATE = 50  # goals per second sent by travel
-ARRIVED = 3.0  # degrees from the goal at which a joint has arrived
+TURN = 4096  # ticks
+UNITS = {name: 2 * np.pi / TURN for name in JOINTS} | {LIFT: config.ARM_LIFT_LEAD / TURN}  # what a tick is worth
+SPEEDS = {name: np.radians(config.ARM_SPEED) for name in JOINTS} | {LIFT: config.ARM_LIFT_SPEED}  # per second
+CALIBRATED = [name for name in JOINTS if name != LIFT]
+
+RATE = 100  # goals per second
+PEAK = 1.875  # peak speed of the smooth profile over its average speed
+MIN_SECONDS = 0.3  # shortest move, or a tiny one would be a kick
+SETTLE_SECONDS = 1.0  # time to arrive once the last goal is sent
+ARRIVED = {name: np.radians(1) for name in JOINTS} | {LIFT: 0.001}  # this close to the goal
+
+RANGE_ERROR = 6  # degrees between the range of a joint moved by hand and the one in the model. Half of it ends up in the angles
+MAX_SPEED = 3000  # ticks per second, just under what the motors do unloaded
+MAX_TICKS = 30719  # the motors count up to 7.5 turns on each side
+HOMING_TORQUE = 150  # out of 1000, enough to raise the arm but gentle on the cap
+STALL = 1024  # ticks the lift stays behind its goal once it hits the cap
+FULL_TORQUE = 1000
 
 
 class Stopped(Exception):
-    # Raised by travel when it is stopped before the end
+    # Raised when a move is stopped before the end
     pass
 
 
-def locked(method):
-    # Run the method holding the bus lock
-    @functools.wraps(method)
-    def wrapper(self, *args, **kwargs):
-        with self.lock:
-            return method(self, *args, **kwargs)
-    return wrapper
+def make_bus():
+    return FeetechMotorsBus(config.ARM_PORT, {name: Motor(i, "sts3215", MotorNormMode.DEGREES) for i, name in enumerate(JOINTS, start=1)})
 
 
 class ArmDriver:
 
     def __init__(self):
-        from lerobot.robots.so_follower import SO101Follower, SO101FollowerConfig
+        self.bus = make_bus()
+        self.lock = threading.RLock()  # held at every access to the bus
+        self.calibration = None  # {joint: MotorCalibration}
+        self.top = None  # ticks of the lift at the top, None until it is homed
+        self.goal = None  # the last joints sent, None until the arm is homed or with the torque off
 
-        robot_config = SO101FollowerConfig(port=config.ARM_PORT, id=config.ARM_ID, calibration_dir=config.ARM_CALIBRATION_DIR, use_degrees=True)
-        self.robot = SO101Follower(robot_config)  # loads the calibration file, if there is one
-        self.bus = self.robot.bus
-        self.lock = threading.RLock()
-        self.calibrated = False  # the motors hold the calibration of the file: the joints can be read and moved
-        self.goal = None  # last angles sent (URDF radians, gripper 0-100), None while the torque is off
+    # Connection and calibration
 
-    @locked
     def connect(self):
-        # Open the bus with the torque off. If the arm is not calibrated only status and the calibration work
-        self.bus.connect()
-        self.bus.disable_torque()
-        self.calibrated = bool(self.robot.calibration) and self.robot.is_calibrated
-        if self.calibrated:
-            self.configure()
-        return self.calibrated
+        # Opens the bus with the torque off
+        with self.lock:
+            self.bus.connect()
+            self.bus.disable_torque()
+            if config.ARM_CALIBRATION_FILE.exists():
+                self.load_calibration({name: MotorCalibration(**c) for name, c in json.loads(config.ARM_CALIBRATION_FILE.read_text()).items()})
 
-    def configure(self):
-        # As LeRobot's SO101Follower.configure, slower, and leaving the torque off: LeRobot turns it on,
-        # and the arm would jump to the last goal it was given
-        from lerobot.motors.feetech import OperatingMode
+    def disconnect(self):
+        with self.lock:
+            self.goal = None
+            if self.bus.is_connected:
+                self.bus.disconnect(disable_torque=True)
 
-        self.bus.configure_motors(acceleration=config.ARM_ACCELERATION)
-        speed = int(config.ARM_SPEED * TICKS_PER_DEGREE)  # the motors take ticks per second
-        for name in JOINTS + [GRIPPER]:
+    def load_calibration(self, calibration):
+        # Write the calibration and the settings to the motors. A range of 0-0 lets the lift make several turns
+        self.calibration = calibration | {LIFT: MotorCalibration(id=JOINTS.index(LIFT) + 1, drive_mode=0, homing_offset=0, range_min=0, range_max=0)}
+        self.bus.calibration = self.calibration
+        if not self.bus.is_calibrated:  # they are kept in the EEPROM, don't wear it for nothing
+            self.bus.write_calibration(self.calibration)
+        self.bus.configure_motors()
+        for name in JOINTS:
             self.bus.write("Operating_Mode", name, OperatingMode.POSITION.value)
-            self.bus.write("P_Coefficient", name, 16)  # default 32 shakes
+            self.bus.write("P_Coefficient", name, config.ARM_STIFFNESS)
             self.bus.write("I_Coefficient", name, 0)
             self.bus.write("D_Coefficient", name, 32)
-            self.bus.write("Goal_Velocity", name, speed, normalize=False)
-        self.bus.write("Max_Torque_Limit", GRIPPER, 500)  # the gripper squeezes at half torque at most
+            self.bus.write("Goal_Velocity", name, MAX_SPEED, normalize=False)  # travel() sets the pace, not the motors
+        self.bus.write("Max_Torque_Limit", GRIPPER, 500)  # squeeze the pieces at half torque at most, or it burns
         self.bus.write("Protection_Current", GRIPPER, 250)
         self.bus.write("Overload_Torque", GRIPPER, 25)
 
-    @locked
-    def disconnect(self):
-        # Torque off and close the port: the arm falls if nothing holds it
-        if self.bus.is_connected:
-            self.bus.disconnect(disable_torque=True)
-        self.goal = None
-
-    # Calibration, in three steps: start, move the joints (reading read_raw), finish or cancel
-
-    @locked
     def start_calibration(self):
-        # With the arm held in the middle of its range: the motors forget their calibration and that pose
-        # becomes the middle of every encoder (as LeRobot's SOFollower.calibrate)
-        from lerobot.motors.feetech import OperatingMode
+        # Turns the torque off. Where the joints are now, about the middle of their range, becomes half a turn, so that
+        # they don't cross the 0 of the encoder
+        with self.lock:
+            # Once powered the motors count past a full turn, and the offset of a joint that crossed 0 since then can't be stored
+            ticks, stored = self.read_ticks(), self.bus.read_calibration()
+            crossed = [name for name in CALIBRATED if not 0 <= ticks[name] + stored[name].homing_offset < TURN - 1]
+            if crossed:
+                raise RuntimeError(f"{', '.join(crossed)} crossed the 0 of the encoder: power the motors off, put the joints in the middle of their range, power them on and start again")
+            self.bus.disable_torque()
+            self.goal, self.top, self.calibration = None, None, None
+            self.homing_offsets = self.bus.set_half_turn_homings(CALIBRATED)
 
-        self.bus.disable_torque()
-        self.goal = None
-        self.calibrated = False
-        for name in self.bus.motors:
-            self.bus.write("Operating_Mode", name, OperatingMode.POSITION.value)
-        self.bus.reset_calibration()
-
-        # Once powered the motors count past a full turn, so a joint moved across the 0 of its encoder since
-        # power-up reads outside 0-4095, and its homing offset cannot be stored
-        crossed = {name: position for name, position in self.read_raw().items() if not 0 <= position <= 4095}
-        if crossed:
-            self.cancel_calibration()
-            raise RuntimeError(f"positions outside 0-4095: {crossed}. These joints crossed the 0 of their encoder since the arm was powered: "
-                               "power it off and on again while it is already in the middle pose, then calibrate without moving it first")
-        self.homings = self.bus.set_half_turn_homings()
-
-    @locked
-    def read_raw(self):
-        # Encoder positions in ticks, also without a calibration
-        return self.bus.sync_read("Present_Position", normalize=False)
-
-    @locked
-    def finish_calibration(self, mins, maxes):
-        # Once every joint was moved through its whole range, from mins to maxes (ticks): save the calibration
-        # in ARM_CALIBRATION_DIR and write it to the motors
-        from lerobot.motors import MotorCalibration
-
-        mins, maxes = mins | {"wrist_roll": 0}, maxes | {"wrist_roll": 4095}  # it turns freely
-        self.robot.calibration = {
-            name: MotorCalibration(id=motor.id, drive_mode=0, homing_offset=self.homings[name], range_min=mins[name], range_max=maxes[name])
-            for name, motor in self.bus.motors.items()
+    def finish_calibration(self, low, high):
+        # low and high: the ticks of the joints at their two stops
+        for name in CALIBRATED:
+            swept = np.degrees((high[name] - low[name]) * UNITS[name])
+            expected = np.degrees(np.ptp(LIMITS[name]))
+            if abs(swept - expected) > RANGE_ERROR:
+                raise RuntimeError(f"{name} moved by {swept:.0f} degrees, the model has {expected:.0f}: move it from stop to stop, then finish")
+            log.info("%s moved by %.0f degrees, %.0f in the model", name, swept, expected)
+        calibration = {
+            name: MotorCalibration(id=self.bus.motors[name].id, drive_mode=0, homing_offset=self.homing_offsets[name], range_min=low[name], range_max=high[name])
+            for name in CALIBRATED
         }
-        self.bus.write_calibration(self.robot.calibration)
-        self.robot._save_calibration()
-        self.calibrated = True
-        self.configure()
-        log.info("Arm calibration saved to %s", self.robot.calibration_fpath)
+        with self.lock:
+            self.load_calibration(calibration)
+        config.ARM_CALIBRATION_FILE.parent.mkdir(parents=True, exist_ok=True)
+        config.ARM_CALIBRATION_FILE.write_text(json.dumps({name: asdict(c) for name, c in calibration.items()}, indent=1))
 
-    @locked
-    def cancel_calibration(self):
-        # Give the motors back the calibration of the file, if there is one
-        if self.robot.calibration:
-            self.bus.write_calibration(self.robot.calibration)
-            self.calibrated = self.robot.is_calibrated
-            if self.calibrated:
-                self.configure()
+    # Reading
 
-    @locked
+    def read_ticks(self):
+        with self.lock:
+            return self.bus.sync_read("Present_Position", normalize=False, num_retry=2)
+
+    def read(self):
+        # The joints now. The lift is None until it is homed
+        ticks = self.read_ticks()
+        return {name: None if name == LIFT and self.top is None else self.to_joint(name, ticks[name]) for name in JOINTS}
+
     def status(self):
-        # Per motor: supply voltage (V), temperature (°C), position (ticks)
-        voltage = self.bus.sync_read("Present_Voltage", normalize=False)
-        temperature = self.bus.sync_read("Present_Temperature", normalize=False)
-        position = self.bus.sync_read("Present_Position", normalize=False)
-        return {name: {"voltage": voltage[name] / 10, "temperature": temperature[name], "position": position[name]} for name in self.bus.motors}
+        with self.lock:
+            voltage = self.bus.sync_read("Present_Voltage", normalize=False, num_retry=2)
+            temperature = self.bus.sync_read("Present_Temperature", normalize=False, num_retry=2)
+        return {name: {"voltage": voltage[name] / 10, "temperature": temperature[name]} for name in JOINTS}
+
+    def reference(self, name):
+        # A joint and its ticks at the same place: the top of the lift, the middle of the others
+        if name == LIFT:
+            return LIMITS[LIFT][1], self.top
+        c = self.calibration[name]
+        return sum(LIMITS[name]) / 2, (c.range_min + c.range_max) / 2
+
+    def to_joint(self, name, ticks):
+        joint, at = self.reference(name)
+        return joint + config.ARM_SIGNS[name] * (ticks - at) * UNITS[name]
+
+    def to_ticks(self, name, value):
+        joint, at = self.reference(name)
+        return round(at + config.ARM_SIGNS[name] * (value - joint) / UNITS[name])
+
+    # Moving
+
+    def torque_off(self):
+        with self.lock:
+            self.goal = None
+            self.bus.disable_torque()
 
     def check_voltage(self):
-        # Refuse to move with a supply above what the motors take
-        voltages = {name: s["voltage"] for name, s in self.status().items()}
-        high = {name: v for name, v in voltages.items() if v > config.ARM_MAX_VOLTAGE}
+        high = {name: s["voltage"] for name, s in self.status().items() if s["voltage"] > config.ARM_MAX_VOLTAGE}
         if high:
-            raise RuntimeError(f"supply voltage too high for 7.4 V motors (max {config.ARM_MAX_VOLTAGE} V): {high}")
+            raise RuntimeError(f"The supply voltage is too high for these motors (max {config.ARM_MAX_VOLTAGE} V): {high}")
 
-    def to_urdf(self, name, degrees):
-        return np.radians(config.ARM_JOINT_OFFSETS[name] + config.ARM_JOINT_SIGNS[name] * degrees)
-
-    def to_lerobot(self, name, angle):
-        return (np.degrees(angle) - config.ARM_JOINT_OFFSETS[name]) * config.ARM_JOINT_SIGNS[name]
-
-    def limits(self):
-        # Range of each joint in URDF radians, from the calibration: for the inverse kinematics
-        ranges = {}
-        for name in JOINTS:
-            c = self.robot.calibration[name]
-            half = (c.range_max - c.range_min) / 2 / TICKS_PER_DEGREE
-            ranges[name] = tuple(sorted([self.to_urdf(name, -half), self.to_urdf(name, half)]))
-        return ranges
-
-    def gripper_travel(self):
-        # Angle the gripper turns through across its calibrated range, radians
-        c = self.robot.calibration[GRIPPER]
-        return np.radians((c.range_max - c.range_min) / TICKS_PER_DEGREE)
-
-    @locked
-    def read(self):
-        # Joint angles now, URDF radians, and the gripper 0-100
-        now = self.bus.sync_read("Present_Position")
-        return {name: self.to_urdf(name, now[name]) for name in JOINTS} | {GRIPPER: now[GRIPPER]}
-
-    @locked
-    def torque(self, on):
-        # Torque on holds the arm where it is, off lets it be moved by hand
-        if on:
-            self.check_voltage()
-            self.hold()  # no jump when the torque comes on
-            self.bus.enable_torque()
-        else:
-            self.bus.disable_torque()
-            self.goal = None
-
-    @locked
-    def move(self, angles):
-        # Send joint angles (URDF radians, some or all joints) and/or the gripper (0-100), without waiting.
-        # The motors stop at the ends of the calibrated ranges
-        goal = {name: (value if name == GRIPPER else self.to_lerobot(name, value)) for name, value in angles.items()}
-        self.robot.send_action({f"{name}.pos": value for name, value in goal.items()})
-        self.goal = (self.goal or {}) | angles
-
-    @locked
     def hold(self):
         # Stop where the arm is now
-        here = self.bus.sync_read("Present_Position", normalize=False)
-        self.bus.sync_write("Goal_Position", here, normalize=False)
-        self.goal = self.read()
+        with self.lock:
+            ticks = self.read_ticks()
+            self.bus.sync_write("Goal_Position", ticks, normalize=False)
+            if self.top is not None:
+                self.goal = {name: self.to_joint(name, ticks[name]) for name in JOINTS}
 
-    def travel(self, angles, speed=config.ARM_SPEED, stop=None):
-        # Move joints (not the gripper) along a straight line in joint space, all starting and stopping
-        # together, the one that turns the most at speed degrees per second, and wait for them to arrive.
-        # When the stop event is set the arm holds where it is and Stopped is raised. The bus is locked
-        # one goal at a time, so the arm can be read meanwhile.
-        # It starts from the last goal, not from where the arm is: under its weight the arm stays a little
-        # below the goal, and a goal set where it is would make it sag further
-        start = self.goal or self.read()
-        turn = max(abs(np.degrees(angles[name] - start[name])) for name in angles)
-        steps = max(1, int(turn / speed * RATE))
+    def home(self, stop):
+        # Turn the torque on and raise the lift until it stalls against the cap. The other joints hold
+        self.check_voltage()
+        self.goal, self.top = None, None
+        with self.lock:
+            self.hold()  # or the arm would jump to the last goal of the motors
+            self.bus.write("Torque_Limit", LIFT, HOMING_TORQUE)
+            self.bus.enable_torque()
+        start = goal = ticks = self.read_ticks()[LIFT]
+        step = config.ARM_SIGNS[LIFT] * config.ARM_LIFT_SPEED / UNITS[LIFT] / RATE
+        longest = 1.2 * LIMITS[LIFT][1] / UNITS[LIFT] + STALL
+        try:
+            while abs(goal - ticks) < STALL:
+                goal += step
+                if stop.is_set():
+                    raise Stopped()
+                if abs(goal - start) > longest:
+                    raise RuntimeError("The lift did not find the top: check ARM_LIFT_LEAD and the coupler")
+                if abs(goal) > MAX_TICKS:
+                    raise RuntimeError("The lift is out of turns: turn the screw by hand to raise the carriage, then power the motors off and on")
+                with self.lock:
+                    self.bus.sync_write("Goal_Position", {LIFT: round(goal)}, normalize=False)
+                time.sleep(1 / RATE)
+                ticks = self.read_ticks()[LIFT]
+            self.top = ticks
+            if abs(self.to_ticks(LIFT, 0)) > MAX_TICKS:
+                self.top = None
+                raise RuntimeError("The lift has not enough turns to reach the board: power the motors off and on with the carriage at the top")
+        finally:
+            with self.lock:
+                self.hold()
+                self.bus.write("Torque_Limit", LIFT, FULL_TORQUE)
+
+    def travel(self, target, speed, stop):
+        # Move some or all of the joints to target and wait for them. speed goes up to 1, full speed. When the stop event
+        # is set the arm holds where it is and Stopped is raised
+        start = {name: self.goal[name] for name in target}
+        target = {name: float(np.clip(value, *LIMITS[name])) for name, value in target.items()}
+        seconds = max(MIN_SECONDS, max(PEAK * abs(target[name] - start[name]) / (SPEEDS[name] * speed) for name in target))
         begin = time.monotonic()
-        for k in range(1, steps + 1):
-            if stop is not None and stop.is_set():
+        t = 0
+        while t < 1:
+            time.sleep(1 / RATE)
+            if stop.is_set():
                 self.hold()
                 raise Stopped()
-            self.move({name: start[name] + (angles[name] - start[name]) * k / steps for name in angles})
-            time.sleep(max(0.0, begin + k / RATE - time.monotonic()))
+            t = min((time.monotonic() - begin) / seconds, 1)
+            s = t ** 3 * (10 - 15 * t + 6 * t ** 2)  # minimum jerk
+            goal = {name: start[name] + s * (target[name] - start[name]) for name in target}
+            with self.lock:
+                self.bus.sync_write("Goal_Position", {name: self.to_ticks(name, value) for name, value in goal.items()}, normalize=False)
+                self.goal = self.goal | goal
 
-        # The weight of the arm can keep some joints short of the goal (sag): wait a little, then say so
-        deadline = time.monotonic() + 3
-        while time.monotonic() < deadline:
-            here = self.read()
-            short = {name: round(float(np.degrees(here[name] - angle)), 1) for name, angle in angles.items() if abs(np.degrees(here[name] - angle)) > ARRIVED}
-            if not short:
+        # The gripper is not expected to arrive: it stops on the piece
+        deadline = time.monotonic() + SETTLE_SECONDS
+        while late := {name: here - target[name] for name, here in self.read().items() if name in target and name != GRIPPER and abs(here - target[name]) > ARRIVED[name]}:
+            if stop.is_set():
+                self.hold()
+                raise Stopped()
+            if time.monotonic() > deadline:
+                log.warning("The arm did not arrive: %s", ", ".join(f"{name} {error * 1000:+.1f} mm" if name == LIFT else f"{name} {np.degrees(error):+.1f} degrees" for name, error in late.items()))
                 return
             time.sleep(0.02)
-        log.warning("Arm short of its goal, in degrees: %s", short)
-
-
-def scan():
-    # Only reads, writes nothing to the motors: pings every id at every baud rate, then prints what each
-    # motor holds, so that motors set up in the past can be checked before touching them
-    from lerobot.motors import Motor, MotorNormMode
-    from lerobot.motors.feetech import FeetechMotorsBus
-    from lerobot.motors.feetech.tables import MODEL_NUMBER_TABLE
-
-    expected = {i: name for i, name in enumerate(JOINTS + [GRIPPER], start=1)}  # the SO-101 ids
-    found = FeetechMotorsBus.scan_port(config.ARM_PORT)
-    if not found:
-        print(f"No motor answers on {config.ARM_PORT}: check the port, the supply and the cables")
-        return
-    registers = ["Model_Number", "Firmware_Major_Version", "Firmware_Minor_Version", "Torque_Enable", "Present_Voltage", "Max_Voltage_Limit", "Present_Temperature", "Present_Position", "Homing_Offset", "Min_Position_Limit", "Max_Position_Limit", "Operating_Mode", "Phase"]
-    for baudrate, ids in found.items():
-        bus = FeetechMotorsBus(config.ARM_PORT, {f"id{i}": Motor(i, "sts3215", MotorNormMode.DEGREES) for i in ids})
-        bus._connect(handshake=False)
-        bus.set_baudrate(baudrate)
-        print(f"\n{len(ids)} motors at {baudrate} baud{'' if baudrate == FeetechMotorsBus.default_baudrate else f' (LeRobot wants {FeetechMotorsBus.default_baudrate})'}")
-        for i in sorted(ids):
-            r = {name: bus.read(name, f"id{i}", normalize=False) for name in registers}
-            model = next((m for m, n in MODEL_NUMBER_TABLE.items() if n == r["Model_Number"]), r["Model_Number"])
-            print(f"id {i} ({expected.get(i, 'not an SO-101 id')}): {model}, firmware {r['Firmware_Major_Version']}.{r['Firmware_Minor_Version']}, "
-                  f"torque {'ON' if r['Torque_Enable'] else 'off'}, {r['Present_Voltage'] / 10} V (limit {r['Max_Voltage_Limit'] / 10} V), {r['Present_Temperature']} °C, "
-                  f"position {r['Present_Position']}, homing offset {r['Homing_Offset']}, limits {r['Min_Position_Limit']}-{r['Max_Position_Limit']}, "
-                  f"mode {r['Operating_Mode']}, phase {r['Phase']:#010b}")
-        bus.port_handler.closePort()
-    missing = [f"{i} ({name})" for i, name in expected.items() if not any(i in ids for ids in found.values())]
-    if missing:
-        print(f"\nMissing: {', '.join(missing)}. Two motors with the same id can also hide each other: they answer together")
-
-
-def set_id(old, new):
-    # Give the motor with id old the id new, on the connected bus: refused if old does not answer or new is
-    # taken, so that two motors never share an id. To swap two ids, go through a free one
-    from lerobot.motors import Motor, MotorNormMode
-    from lerobot.motors.feetech import FeetechMotorsBus
-    from lerobot.motors.motors_bus import get_address
-
-    if not 1 <= new <= 252:
-        raise ValueError(f"id {new} out of 1-252")
-    bus = FeetechMotorsBus(config.ARM_PORT, {"motor": Motor(old, "sts3215", MotorNormMode.DEGREES)})
-    bus._connect(handshake=False)
-    try:
-        bus.set_baudrate(bus.default_baudrate)
-        ids = set(bus.broadcast_ping() or {})
-        if old not in ids:
-            raise RuntimeError(f"no motor answers at id {old} (found {sorted(ids)})")
-        if new in ids:
-            raise RuntimeError(f"id {new} is already taken (found {sorted(ids)})")
-        bus._disable_torque(old, "sts3215")  # also unlocks the EEPROM, where the id is kept
-        bus._write(*get_address(bus.model_ctrl_table, "sts3215", "ID"), old, new)
-        time.sleep(0.1)
-        ids = set(bus.broadcast_ping() or {})
-        if new not in ids or old in ids:
-            raise RuntimeError(f"the id did not change as expected, found {sorted(ids)}")
-        print(f"id {old} is now {new}. Motors on the bus: {sorted(ids)}")
-    finally:
-        bus.port_handler.closePort()
 
 
 if __name__ == "__main__":
     import argparse
 
-    parser = argparse.ArgumentParser(description="Set up the motors of the arm (calibration and moves are on the dashboard)")
-    parser.add_argument("command", choices=["scan", "set-id", "status"])
-    parser.add_argument("ids", nargs="*", type=int, help="set-id: the current id and the new one")
+    parser = argparse.ArgumentParser(description="Set up the motors of the arm. Calibration and moves are on the dashboard")
+    parser.add_argument("command", choices=["setup", "status"])
     args = parser.parse_args()
-    logging.basicConfig(level=config.LOG_LEVEL, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
-    if args.command == "scan":
-        scan()
-    elif args.command == "set-id":
-        if len(args.ids) != 2:
-            parser.error("set-id takes the current id and the new one")
-        set_id(*args.ids)
+    if args.command == "setup":
+        bus = make_bus()
+        for name in JOINTS:
+            input(f"Connect only the {name} motor, then press Enter")
+            bus.setup_motor(name)
+            print(f"{name} has id {bus.motors[name].id}")
     else:
         driver = ArmDriver()
-        driver.connect()
+        driver.bus.connect()
         try:
+            ticks = driver.read_ticks()
             for name, s in driver.status().items():
-                print(f"{name:<14} id {driver.bus.motors[name].id}  {s['voltage']:4.1f} V  {s['temperature']:3d} °C  position {s['position']}")
-            limits = driver.bus.sync_read("Max_Voltage_Limit", normalize=False)
-            print(f"Voltage limits set in the motors: {sorted({v / 10 for v in limits.values()})} V")
+                print(f"{name:<9} id {driver.bus.motors[name].id}  {s['voltage']:4.1f} V  {s['temperature']:3d} °C  {ticks[name]} ticks")
             driver.check_voltage()
-            print("Supply voltage OK")
         finally:
-            driver.disconnect()
+            driver.bus.disconnect(disable_torque=False)

@@ -1,34 +1,42 @@
 # Arm model
 
-The arm as built, for inverse kinematics and simulation: `arm.urdf` and `arm.xml` (MJCF) describe the same arm, with the meshes in `meshes/`. The wrist camera is not modelled yet.
+`arm.xml` (MJCF) is the only description of the arm: the kinematics, the 3D view of the dashboard and the simulation all read it. The meshes in `meshes/` are in millimetres.
 
 ```bash
 python -m mujoco.viewer --mjcf hardware/arm/arm.xml
 ```
 
+## How it works
+
+A screw raises a carriage with the whole arm on it. The three joints on the carriage turn around vertical axes, so their motors never carry the weight of the arm. The hand hangs from the last one, with the camera in the middle of three fingers.
+
+One motor opens the three fingers together: it turns the finger carrier under a fixed cam, whose spiral slots push the fingers outwards. The camera turns with the fingers.
+
 ## Frames
 
-The base frame has its origin at the bottom of the base, on the shoulder pan axis: z points up, x points forward (where the arm reaches with the pan at 0), y to its left. Lengths are in metres, angles in radians.
+The base frame is on the board plane, under the shoulder axis. z points up, x and y are those of the board (x from file a to h, y from rank 1 to 8). Lengths are in metres, angles in degrees.
 
-With every joint at 0 the arm is folded, with the gripper hanging in front of the base: this is the zero position of the motors.
+With all the joints at 0 the arm is stretched towards -y with the fingertips closed on the board. All the bodies have their origin at the height of the fingertips, on their joint axis, and the links point along their x axis.
 
-The shoulder lift, elbow flex and wrist flex axes are parallel to y, so for a given pan the grip point moves in a vertical plane, 14.35 mm to the side of the pan axis.
+| Joint | Range | Motor | |
+|---|---|---|---|
+| `lift` | 0 to 57.1 mm | 1 | height of the fingertips above the board, up to where the carriage touches the cap |
+| `shoulder` | -94.3 to 123.2 | 2 | counterclockwise from above, as the elbow and the wrist |
+| `elbow` | -35.5 to 167 | 3 | |
+| `wrist` | -104.4 to 109.1 | 4 | |
+| `gripper` | 0 to 60 | 5 | 0 is closed, with the fingertips 6.2 mm from the axis of the hand. They move out by 0.1 mm per degree |
 
-## Joints
+The ranges are the mechanical stops, found by intersecting the meshes. The axes of shoulder, elbow, wrist and hand are 115.07, 134.38 and 60 mm apart.
 
-| Joint | Range (degrees) | |
-|---|---|---|
-| `shoulder_pan` | -90 to 90 | around z |
-| `shoulder_lift` | -180 to 0 | |
-| `elbow_flex` | 0 to 180 | |
-| `wrist_flex` | -90 to 90 | |
-| `wrist_roll` | 0 to 180 | around the axis of the gripper |
-| `gripper` | -45 to -20 | positive closes: the fingertips touch at -20. At -41.5 (the 21.5 degrees of the calibrated range) they are about 18 mm apart |
+## Limits of the design
 
-The names are the ones LeRobot uses for the motors of the SO-101.
+- **Unreachable squares:** a7 and a8 are too close to the shoulder.
+- **Low lift:** the fingertips rise 57 mm at most, so a piece held 27 mm from its base is carried 29 mm above the board and hits any taller piece on its way.
 
-## Grip point
+## What was changed from the CAD export
 
-`grip` (a site in the MJCF, a link in the URDF) is on the wrist roll axis, level with the fingertips, so rolling the wrist does not move it. Its x axis goes from the fixed finger to the moving one, its z axis out of the fingers. The flat inner faces of the fingers (the pads) cover the 10 mm above the fingertips.
-
-One finger is fixed and the other closes against it, so where a held piece sits depends on its size: the inner face of the fixed finger is on the roll axis, so the piece's axis is on the closing line, r from `grip` towards the moving finger, r being the radius of the piece where it is gripped.
+- Only the arm was kept, with one body per moving link, and the joints and the actuators were added.
+- The export flips the parts whose Euler angles have y at ±90 degrees (the gimbal lock): they were put back in place.
+- The masses are those of the CAD, except for the motors (55 g instead of 266, they were solid steel) and the screw (it weighed nothing).
+- `coupler.stl` and `screw.stl` were simplified.
+- The screw does not turn in the model. In the CAD it has an M8 thread, so the lead of the real one must be measured (`ARM_LIFT_LEAD` in `chessbot/config.py`).

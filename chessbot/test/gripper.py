@@ -23,6 +23,7 @@ NAME = "gripper"
 OPEN_DEGREES = 50
 SPEED = 90
 TORQUE = 50
+ACCELERATION = 20
 
 
 # Small utilities to avoid repeating NAME and normalize=False each time
@@ -90,7 +91,7 @@ if __name__ == "__main__":
     write("P_Coefficient", 16)
     write("I_Coefficient", 0)
     write("D_Coefficient", 32)
-    write("Acceleration", config.ARM_ACCELERATION)
+    write("Acceleration", ACCELERATION)
     write("Goal_Velocity", int(args.speed * 4096 / 360))
     write("Torque_Limit", int(args.torque * 10))
     write("Goal_Position", here)  # where it is now, so that it does not jump

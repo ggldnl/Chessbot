@@ -1,19 +1,43 @@
 """
 Arm tab: the arm in 3D, mirroring the real one, and its controls (see manipulation/control.py).
 
-The page loads the URDF and its meshes from /arm/urdf/ and draws the board where config.py puts it. It polls
-/arm/state on its own, faster than the other tabs, while the tab is shown. Lengths are in millimetres on the
-page, metres here.
+The page draws the arm from the parts of its MJCF model. It polls /arm/state on its own, faster than the other tabs,
+while the tab is shown.
 """
 
-import numpy as np
 from flask import jsonify, request, send_from_directory
 
 from chessbot import config
 from chessbot.dashboard.panels import Panel
-from chessbot.manipulation.arm import GRIPPER, JOINTS
-from chessbot.manipulation.control import GRIPPER_OPEN
-from chessbot.manipulation.kinematics import board_to_arm
+from chessbot.manipulation.kinematics import GRIPPER, JOINTS, LIMITS, MODEL, numbers
+
+
+def model_parts():
+    # The bodies of the model, each after its parent: where they are, how they move and their meshes. Metres and degrees
+    coupled = {joint.get("joint1"): float(joint.get("polycoef").split()[1]) for joint in MODEL.iter("joint") if joint.get("joint1")}  # the fingers
+    parts = []
+
+    def add(body, parent):
+        joint = body.find("joint")
+        if joint is not None:
+            name = joint.get("name")
+            joint = {
+                "name": GRIPPER if name in coupled else name,
+                "ratio": coupled.get(name, 1),
+                "slide": joint.get("type") == "slide",
+                "axis": numbers(joint, "axis"),
+            }
+        meshes = [
+            {"file": geom.get("mesh", "sts3215") + ".stl", "motor": geom.get("class") == "motor", "pos": numbers(geom, "pos"), "euler": numbers(geom, "euler")}
+            for geom in body.findall("geom") if geom.get("class") in ("visual", "motor")
+        ]
+        parts.append({"parent": parent, "pos": numbers(body, "pos"), "euler": numbers(body, "euler"), "joint": joint, "meshes": meshes})
+        index = len(parts) - 1
+        for child in body.findall("body"):
+            add(child, index)
+
+    add(MODEL.find("worldbody/body"), None)
+    return parts
 
 
 class ArmPanel(Panel):
@@ -28,52 +52,45 @@ class ArmPanel(Panel):
     def routes(self, blueprint):
         blueprint.get("/state")(self.arm_state)
         blueprint.get("/model")(self.model)
-        blueprint.get("/urdf/<path:path>")(self.urdf)
+        blueprint.get("/meshes/<path:path>")(self.mesh)
         blueprint.post("/<path:command>")(self.command)
 
     def arm_state(self):
         return jsonify(self.arm.state())
 
     def model(self):
-        # What the 3D view needs besides the URDF: the board in the arm base frame
         return jsonify({
-            "urdf": f"/arm/urdf/{config.ARM_MODEL.name}",
-            "joints": JOINTS + [GRIPPER],
-            "gripper_open": GRIPPER_OPEN,  # LeRobot's value of the open gripper, 0 or 100
+            "parts": model_parts(),
+            "position": config.ARM_POSITION,  # of the arm on the board
+            "square": config.SQUARE_SIZE,
+            "joints": JOINTS,
+            "gripper_open": LIMITS[GRIPPER][1],
             "pieces": list(config.PIECES),
-            "board": {
-                "centre": board_to_arm([0, 0, 0]).tolist(),
-                "angle": -np.radians(config.ARM_YAW),  # of the board's x axis (towards file h), from the arm's x axis
-                "square": config.SQUARE_SIZE,
-            },
         })
 
-    def urdf(self, path):
-        return send_from_directory(config.ARM_MODEL.parent.resolve(), path)
+    def mesh(self, path):
+        return send_from_directory((config.ARM_MODEL.parent / "meshes").resolve(), path)
 
     def command(self, command):
         # The buttons of the tab, with their arguments in the JSON body
         body = request.get_json(silent=True) or {}
         arm = self.arm
-        speed = float(body.get("speed", 20))  # degrees per second of the joint that turns the most
+        speed = min(max(float(body.get("speed", 50)) / 100, 0.01), 1)  # the page has it in percent
         commands = {
             "connect": arm.connect,
             "disconnect": arm.disconnect,
-            "torque": lambda: arm.torque(bool(body["on"])),
+            "home": arm.home,
+            "torque-off": arm.torque_off,
             "stop": arm.stop,
-            "jog-joint": lambda: arm.jog_joint(body["joint"], float(body["degrees"]), speed),
-            "jog-point": lambda: arm.jog_point(body["axis"], float(body["mm"]), speed),
-            "jog-yaw": lambda: arm.jog_yaw(float(body["degrees"]), speed),
+            "jog": lambda: arm.jog(body["joint"], float(body["amount"]), speed),
+            "gripper": lambda: arm.grip(float(body["percent"]), speed),
             "goto": lambda: arm.goto(body["square"], float(body["height"]) / 1000, speed),
-            "rest": lambda: arm.go_rest(speed),
-            "gripper": lambda: arm.grip(float(body["value"])),
-            "correction": arm.save_correction,
+            "rest": lambda: arm.rest(speed),
             "move/step": lambda: arm.move(body["from"], body["to"], body["piece"], speed, all_steps=False),
             "move/run": lambda: arm.move(body["from"], body["to"], body["piece"], speed, all_steps=True),
-            "move/reset": arm.reset_move,
-            "calibration/start": arm.start_ranges,
-            "calibration/finish": arm.finish_ranges,
-            "calibration/cancel": arm.cancel_ranges,
+            "calibration/start": arm.start_calibration,
+            "calibration/finish": arm.finish_calibration,
+            "calibration/cancel": arm.cancel_calibration,
         }
         if command not in commands:
             raise ValueError(f"Unknown arm command {command}")

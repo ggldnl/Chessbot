@@ -1,32 +1,64 @@
-// 3D view of the arm with three.js: the URDF with its meshes, and the board where config.py puts it.
-// The solid arm mirrors the real joints, the orange ghost shows the goal sent to the motors: under its own
-// weight the real arm stays below it (sag). Everything is in the arm base frame: metres, z up.
+// 3D view of the arm with three.js, from the parts of its model and the board under it. The solid arm mirrors the
+// real one, the orange ghost is the goal sent to the motors. Everything is in the board frame: metres, z up.
 // The view is drawn again only when something changes
 
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import URDFLoader from "urdf-loader";
+import { STLLoader } from "three/addons/loaders/STLLoader.js";
 
-const REAL = new THREE.MeshStandardMaterial({ color: 0xc9d1d9, roughness: 0.6 });
+const PLASTIC = new THREE.MeshStandardMaterial({ color: 0xc9d1d9, roughness: 0.6 });
+const MOTOR = new THREE.MeshStandardMaterial({ color: 0x3a4350, roughness: 0.6 });
 // Drawn over the real arm, so that a goal a few millimetres away shows as an orange fringe
 const GHOST = new THREE.MeshBasicMaterial({ color: 0xf0b429, transparent: true, opacity: 0.25, depthTest: false, depthWrite: false });
 
-function loadRobot(url) {
-  // The URDF, once all its meshes are loaded
-  return new Promise((resolve, reject) => {
-    const manager = new THREE.LoadingManager();
-    let robot = null;
-    new URDFLoader(manager).load(url, (loaded) => { robot = loaded; }, undefined, reject);
-    manager.onLoad = () => resolve(robot);
-  });
+function place(object, { pos, euler }) {
+  object.position.fromArray(pos);
+  object.rotation.set(...euler.map(THREE.MathUtils.degToRad), "XYZ");  // as MuJoCo's
 }
 
-function paint(robot, material) {
-  // The loader gives each mesh a material of its own
-  robot.traverse((child) => { if (child.isMesh) child.material = material; });
+async function loadMeshes(parts) {
+  // {file: geometry}, the files are in millimetres
+  const loader = new STLLoader();
+  const files = new Set(parts.flatMap((part) => part.meshes.map((mesh) => mesh.file)));
+  return Object.fromEntries(await Promise.all([...files].map(async (file) =>
+    [file, (await loader.loadAsync(`/arm/meshes/${file}`)).scale(0.001, 0.001, 0.001)])));
 }
 
-function boardMesh({ centre, angle, square }) {
+class Arm {
+  // The parts as nested groups, with an inner group that moves with the joint
+
+  constructor(parts, geometries, ghost) {
+    this.group = new THREE.Group();
+    this.joints = [];
+    const inner = [];
+    for (const part of parts) {
+      const frame = new THREE.Group();
+      place(frame, part);
+      (part.parent === null ? this.group : inner[part.parent]).add(frame);
+      const moving = new THREE.Group();
+      frame.add(moving);
+      inner.push(moving);
+      if (part.joint) this.joints.push({ ...part.joint, moving, axis: new THREE.Vector3(...part.joint.axis) });
+      for (const mesh of part.meshes) {
+        const object = new THREE.Mesh(geometries[mesh.file], ghost ? GHOST : mesh.motor ? MOTOR : PLASTIC);
+        if (ghost) object.renderOrder = 1;  // over the real arm
+        place(object, mesh);
+        moving.add(object);
+      }
+    }
+  }
+
+  pose(values) {
+    // The joints from /arm/state. The lift is null until the arm is homed
+    for (const { name, ratio, slide, axis, moving } of this.joints) {
+      const value = (values[name] ?? 0) * ratio;
+      if (slide) moving.position.copy(axis).multiplyScalar(value);
+      else moving.quaternion.setFromAxisAngle(axis, value);
+    }
+  }
+}
+
+function boardMesh(square) {
   // The board as a plane with its squares and their names drawn on a canvas, a1 dark
   const pixels = 64;
   const canvas = document.createElement("canvas");
@@ -45,10 +77,7 @@ function boardMesh({ centre, angle, square }) {
   }
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(8 * square, 8 * square), new THREE.MeshBasicMaterial({ map: texture }));
-  mesh.position.set(centre[0], centre[1], -0.0005);  // just under the base, which stands on the board
-  mesh.rotation.z = angle;
-  return mesh;
+  return new THREE.Mesh(new THREE.PlaneGeometry(8 * square, 8 * square), new THREE.MeshBasicMaterial({ map: texture }));
 }
 
 export class ArmView {
@@ -65,64 +94,43 @@ export class ArmView {
     const light = new THREE.DirectionalLight(0xffffff, 2);
     light.position.set(0.5, -0.5, 1);
     this.scene.add(light);
-    this.scene.add(boardMesh(model.board));
-    const ground = new THREE.GridHelper(1, 20, 0x3a4350, 0x2a313c);  // the table, 5 cm squares
+    this.scene.add(boardMesh(model.square));
+    const ground = new THREE.GridHelper(1, 20, 0x3a4350, 0x2a313c);  // 5 cm squares
     ground.rotation.x = Math.PI / 2;  // in the xy plane
     ground.position.z = -0.001;
     this.scene.add(ground);
 
-    // Red dot: the point the model was asked to reach on the last square
-    this.target = new THREE.Mesh(new THREE.SphereGeometry(0.003), new THREE.MeshBasicMaterial({ color: 0xf85149, depthTest: false }));
-    this.target.renderOrder = 2;  // over the gripper, where it is
-    this.target.visible = false;
-    this.scene.add(this.target);
-
-    // Looking from the corner of the board between rank 1 and file h, at the middle between the base and the
-    // board, z up: the arm is seen from the side, where its sag shows
-    const [cx, cy] = model.board.centre;
-    const angle = model.board.angle;  // of the board's x axis (towards file h) in the arm frame
-    const corner = [Math.cos(angle) + Math.sin(angle), Math.sin(angle) - Math.cos(angle)];  // towards h1
+    // Looking from the corner of the board between rank 1 and file h, with the arm on the other side
     this.camera = new THREE.PerspectiveCamera(40, 1, 0.01, 10);
     this.camera.up.set(0, 0, 1);
-    this.camera.position.set(cx + 0.4 * corner[0], cy + 0.4 * corner[1], 0.4);
+    this.camera.position.set(0.4, -0.4, 0.4);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
-    this.controls.target.set(cx / 2, cy / 2, 0.05);
+    this.controls.target.set(0, 0.03, 0.06);
     this.controls.addEventListener("change", () => this.render());
     this.controls.update();
 
-    this.robots = {};  // real and goal, once loaded
-    loadRobot(model.urdf).then((robot) => {
-      const goal = robot.clone();
-      paint(robot, REAL);
-      paint(goal, GHOST);
-      this.add("real", robot);
-      this.add("goal", goal);
+    loadMeshes(model.parts).then((geometries) => {
+      this.real = new Arm(model.parts, geometries, false);
+      this.goal = new Arm(model.parts, geometries, true);
+      this.goal.group.visible = false;  // until there is a goal
+      for (const arm of [this.real, this.goal]) {
+        arm.group.position.set(...model.position, 0);
+        this.scene.add(arm.group);
+      }
+      this.render();
     });
 
     new ResizeObserver(() => this.resize()).observe(element);
     this.resize();
   }
 
-  add(name, robot) {
-    if (name === "goal") {
-      robot.visible = false;  // until there is a goal
-      robot.traverse((child) => { child.renderOrder = 1; });  // drawn after the real arm, over it
-    }
-    this.robots[name] = robot;
-    this.scene.add(robot);
-    this.render();
-  }
-
-  update(arm) {
-    // Joint angles from /arm/state, URDF radians. Without them the real arm stays as it was, the goal is hidden
-    for (const [name, angles] of [["real", arm.angles], ["goal", arm.goal]]) {
-      const robot = this.robots[name];
-      if (!robot) continue;
-      if (name === "goal") robot.visible = !!angles;
-      if (angles) for (const [joint, angle] of Object.entries(angles)) robot.setJointValue(joint, angle);
-    }
-    this.target.visible = !!arm.target;
-    if (arm.target) this.target.position.fromArray(arm.target.nominal);
+  update(state) {
+    // Without joints the real arm stays as it was. The ghost only shows when the arm is not at its goal
+    if (!this.real) return;
+    if (state.joints) this.real.pose(state.joints);
+    const away = (name) => Math.abs(state.goal[name] - state.joints[name]) > (name === "lift" ? 0.001 : 0.02);  // metres, radians
+    this.goal.group.visible = !!state.goal && !!state.joints && Object.keys(state.goal).some(away);
+    if (state.goal) this.goal.pose(state.goal);
     this.render();
   }
 

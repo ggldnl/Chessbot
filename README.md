@@ -4,7 +4,7 @@ Play online chess on a real board, against a real opponent from around the world
 
 A camera above the board detects your moves and sends them to Lichess. A robot arm plays your opponent's moves on the board. Everything runs on a Raspberry Pi 5.
 
-> **Status:** games, vision and dashboard are implemented. The arm is not connected to the game yet: its moves are logged and must be played by hand. The arm has been redesigned (new kinematics, new gripper, in-hand camera pointing straight down), and its control code will be rewritten to match.
+> **Status:** games, vision and dashboard are implemented. The arm can be moved from the dashboard but it is not connected to the game yet: its moves are logged and must be played by hand.
 
 ## 🧠 Architecture
 
@@ -21,7 +21,7 @@ Other folders:
 
 - `chessbot/notebooks/`: preliminary studies
 - `chessbot/test/`: hardware test scripts
-- `hardware/arm/`: arm model (URDF, MJCF, meshes)
+- `hardware/arm/`: arm model (MJCF, meshes)
 - `hardware/chessboard/`: printable board and its generator
 
 ### Vision
@@ -42,7 +42,7 @@ The client uses the Lichess [Board API](https://lichess.org/page/eboards) throug
 
 ### Manipulation
 
-`manipulator.py` turns a move into a list of pick-and-places, including captures, castling, en passant and promotions (which need a spare queen). `kinematics.py` solves the inverse kinematics from the URDF, `arm.py` drives the STS3215 servos, `control.py` runs the arm from the dashboard.
+`manipulator.py` turns a move into a list of pick-and-places, including captures, castling, en passant and promotions (which need a spare queen). `kinematics.py` solves the inverse kinematics from the MJCF model, `arm.py` drives the STS3215 servos, `control.py` runs the arm from the dashboard.
 
 ## 🚀 Setup
 
@@ -95,7 +95,7 @@ Open `http://<pi address>:8000` from the same network.
 | Board | Top camera calibration |
 | Collect | Collection of the training frames |
 | Recognition | Live detections and detector training |
-| Arm | 3D view, servo calibration, manual control (needs internet access to load three.js) |
+| Arm | 3D view, calibration, manual control, pick and place (needs internet access to load three.js) |
 
 The logs are shown under every tab.
 
@@ -150,24 +150,29 @@ The Recognition tab loads the new model right away, the game loads it at the nex
 
 ## 🦾 Arm
 
-> This section describes the current control code, which predates the redesign.
+A screw raises the whole arm, three joints with vertical axes move the hand over the board, and a cam opens three fingers around the piece. See [`hardware/arm/README.md`](hardware/arm/README.md) for the model, the joints and the limits of the design.
 
 > ⚠️ The motors are 7.4 V STS3215. Power the servo board with the 5 V supply: the 12 V one would damage them.
 
-**Motor setup.** Find the port with `lerobot-find-port` and set `ARM_PORT`. The motor ids go from 1 (`shoulder_pan`) to 6 (`gripper`). To assign them, then check the motors and the supply voltage:
+**Motor setup.** Find the port with `lerobot-find-port` and set `ARM_PORT`. The motor ids go from 1 to 5: `lift`, `shoulder`, `elbow`, `wrist`, `gripper`. To assign them, connecting one motor at a time, then check the motors and the supply voltage:
 
 ```bash
-lerobot-setup-motors --robot.type=so101_follower --robot.port=/dev/ttyACM0
+python -m chessbot.manipulation.arm setup
 python -m chessbot.manipulation.arm status
 ```
 
-**Calibration**, on the Arm tab:
+**Lift.** Turn the screw by a full turn, measure how far the carriage moves and set `ARM_LIFT_LEAD`. The motors only count 7.5 turns on each side, so with a lead much shorter than 8 mm the lift can't cover its range.
 
-1. Hold the arm in the middle of its range, with `wrist_roll` at its URDF zero, and power it on in this pose.
-2. Press **Start** (the torque goes off), move every joint to both mechanical stops, then press **Finish**.
-3. Move the arm by hand and check that the 3D view follows it. If a joint turns the wrong way, flip its sign in `ARM_JOINT_SIGNS`. `ARM_JOINT_OFFSETS` holds the middle of each joint's range in the URDF.
+**Calibration**, on the Arm tab, once:
 
-**Manual control.** The Arm tab can jog the arm, move it to a square, and run a pick-and-place all at once or step by step. The Compensation panel records the offset between commanded and actual position, caused by the arm sagging. **Stop** holds the arm where it is.
+1. Put every joint about in the middle of its range, then power the motors.
+2. Press **Start** (the torque goes off). With the elbow straight, move the shoulder and the wrist from stop to stop. Turn the arm towards file a and do the same with the elbow, then with the gripper.
+3. Press **Finish**. It is refused if a range differs too much from the model.
+4. Move the arm by hand and check that the 3D view follows it. If a joint turns the wrong way, flip its sign in `ARM_SIGNS`.
+
+**Homing.** The lift forgets its height when the power goes off. **Home** turns the torque on and raises the arm slowly until it touches the top. The first time, start with the carriage halfway and be ready to press **Stop**: if it goes down, flip the sign of `lift`.
+
+**Moving.** The Arm tab can jog the joints, go to a square, and run a pick and place all at once or step by step. **Stop** holds the arm where it is.
 
 **Simulation** (PC only) and inverse kinematics:
 
@@ -175,8 +180,6 @@ python -m chessbot.manipulation.arm status
 python -m mujoco.viewer --mjcf hardware/arm/arm.xml
 python -m chessbot.manipulation.kinematics e2 e4
 ```
-
-See [`hardware/arm/README.md`](hardware/arm/README.md) for the frames and joint conventions.
 
 ## 🤝 Contribution
 
